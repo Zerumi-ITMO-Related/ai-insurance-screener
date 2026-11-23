@@ -1,0 +1,33 @@
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-insurance_screener}
+      POSTGRES_USER: ${POSTGRES_USER:-screener}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me-local-only}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-screener} -d ${POSTGRES_DB:-insurance_screener}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    build: .
+    environment:
+      DATABASE_URL: jdbc:postgresql://db:5432/${POSTGRES_DB:-insurance_screener}
+      DATABASE_USER: ${POSTGRES_USER:-screener}
+      DATABASE_PASSWORD: ${POSTGRES_PASSWORD:-change-me-local-only}
+      PORT: 8080
+      CORS_ALLOWED_HOSTS: ${CORS_ALLOWED_HOSTS:-localhost:5173,127.0.0.1:5173}
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  postgres-data:

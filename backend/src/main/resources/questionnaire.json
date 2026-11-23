@@ -1,0 +1,216 @@
+{
+  "schemaVersion": "1.0",
+  "startNodeId": "where",
+  "nodes": {
+    "where": {
+      "id": "where",
+      "type": "text",
+      "title": "Где произошло ДТП?",
+      "description": "Укажите город и место происшествия. Точный адрес можно не вводить.",
+      "placeholder": "Например, Санкт-Петербург, проспект Энергетиков",
+      "required": true,
+      "next": "when"
+    },
+    "when": {
+      "id": "when",
+      "type": "date",
+      "title": "Когда произошло ДТП?",
+      "description": "Дата нужна, чтобы учитывать применимые на тот момент правила и условия страхования.",
+      "required": true,
+      "next": "participants"
+    },
+    "participants": {
+      "id": "participants",
+      "type": "single_select",
+      "title": "Сколько автомобилей участвовало?",
+      "description": "Учитывайте свою машину и остальные автомобили, непосредственно участвовавшие в происшествии.",
+      "required": true,
+      "options": [
+        { "value": "one", "label": "Один автомобиль" },
+        { "value": "two", "label": "Два автомобиля" },
+        { "value": "three_plus", "label": "Три и более" }
+      ],
+      "transitions": {
+        "one": "single-cutoff",
+        "two": "two-liability",
+        "three_plus": "multi-liability"
+      }
+    },
+    "single-cutoff": {
+      "id": "single-cutoff",
+      "type": "single_select",
+      "title": "Вас подрезали?",
+      "required": true,
+      "options": [
+        { "value": "yes", "label": "Да" },
+        { "value": "no", "label": "Нет" },
+        { "value": "unknown", "label": "Не уверен" }
+      ],
+      "transitions": {
+        "yes": "single-evidence",
+        "no": "single-pothole",
+        "unknown": "policy-type"
+      }
+    },
+    "single-evidence": {
+      "id": "single-evidence",
+      "type": "single_select",
+      "title": "Есть ли доказательства того, что вас подрезали?",
+      "description": "Запись регистратора, видео с камер, свидетели или другие материалы.",
+      "required": true,
+      "options": [
+        { "value": "yes", "label": "Да, есть доказательства" },
+        { "value": "partial", "label": "Есть косвенные подтверждения" },
+        { "value": "no", "label": "Нет" }
+      ],
+      "transitions": {
+        "yes": "single-identified",
+        "partial": "single-identified",
+        "no": "policy-type"
+      }
+    },
+    "single-identified": {
+      "id": "single-identified",
+      "type": "single_select",
+      "title": "Удалось установить второй автомобиль?",
+      "required": true,
+      "options": [
+        { "value": "yes", "label": "Да, автомобиль установлен" },
+        { "value": "no", "label": "Нет" },
+        { "value": "unknown", "label": "Пока неизвестно" }
+      ],
+      "transitions": {
+        "yes": "policy-type",
+        "no": "policy-type",
+        "unknown": "policy-type"
+      }
+    },
+    "single-pothole": {
+      "id": "single-pothole",
+      "type": "single_select",
+      "title": "Вы попали в яму или наехали на препятствие?",
+      "required": true,
+      "options": [
+        { "value": "yes", "label": "Да" },
+        { "value": "no", "label": "Нет" },
+        { "value": "unknown", "label": "Не уверен" }
+      ],
+      "transitions": {
+        "yes": "road-owner-info",
+        "no": "policy-type",
+        "unknown": "policy-type"
+      }
+    },
+    "road-owner-info": {
+      "id": "road-owner-info",
+      "type": "info",
+      "title": "Возможно, это не страховой случай по ОСАГО",
+      "description": "Повреждение из-за ямы или дефекта дороги обычно требует отдельной оценки ответственности владельца дороги. Это не то же самое, что недоплата по ОСАГО.",
+      "actionLabel": "Продолжить",
+      "next": "policy-type"
+    },
+    "two-liability": {
+      "id": "two-liability",
+      "type": "single_select",
+      "title": "Кто признан виновником ДТП?",
+      "required": true,
+      "options": [
+        { "value": "me", "label": "Я" },
+        { "value": "other", "label": "Другой водитель" },
+        { "value": "shared", "label": "Обоюдная вина" },
+        { "value": "disputed", "label": "Оспаривается" },
+        { "value": "not_established", "label": "Виновник не установлен" }
+      ],
+      "transitions": {
+        "me": "policy-type",
+        "other": "policy-type",
+        "shared": "policy-type",
+        "disputed": "policy-type",
+        "not_established": "policy-type"
+      }
+    },
+    "multi-liability": {
+      "id": "multi-liability",
+      "type": "single_select",
+      "title": "Установлена ли ваша ответственность?",
+      "required": true,
+      "options": [
+        { "value": "yes", "label": "Да, установлена" },
+        { "value": "no", "label": "Нет, установлена ответственность другого участника" },
+        { "value": "shared", "label": "Ответственность распределена между участниками" },
+        { "value": "disputed", "label": "Оспаривается или пока не определена" }
+      ],
+      "transitions": {
+        "yes": "policy-type",
+        "no": "policy-type",
+        "shared": "policy-type",
+        "disputed": "policy-type"
+      }
+    },
+    "policy-type": {
+      "id": "policy-type",
+      "type": "single_select",
+      "title": "По какому полису вы обращались за возмещением?",
+      "required": true,
+      "options": [
+        { "value": "osago", "label": "ОСАГО" },
+        { "value": "casco", "label": "КАСКО" },
+        { "value": "unknown", "label": "Пока не знаю" }
+      ],
+      "transitions": {
+        "osago": "osago-settlement",
+        "casco": "casco-settlement",
+        "unknown": "unknown-settlement"
+      }
+    },
+    "osago-settlement": {
+      "id": "osago-settlement",
+      "type": "single_select",
+      "title": "Что произошло по обращению ОСАГО?",
+      "required": true,
+      "options": [
+        { "value": "paid", "label": "Деньги уже выплачены" },
+        { "value": "repair", "label": "Автомобиль уже отремонтирован по направлению" },
+        { "value": "refused", "label": "Получен отказ или не устраивает сумма" },
+        { "value": "pending", "label": "Заявление рассматривается" },
+        { "value": "not_applied", "label": "Ещё не обращался в страховую" }
+      ],
+      "next": "complete"
+    },
+    "casco-settlement": {
+      "id": "casco-settlement",
+      "type": "single_select",
+      "title": "Как КАСКО предлагает возместить ущерб?",
+      "required": true,
+      "options": [
+        { "value": "paid", "label": "Деньги уже выплачены" },
+        { "value": "repair", "label": "Автомобиль уже отремонтирован на СТО" },
+        { "value": "refused", "label": "Получен отказ или не устраивает сумма" },
+        { "value": "pending", "label": "Заявление рассматривается" },
+        { "value": "not_applied", "label": "Ещё не обращался в страховую" }
+      ],
+      "next": "complete"
+    },
+    "unknown-settlement": {
+      "id": "unknown-settlement",
+      "type": "single_select",
+      "title": "На каком этапе сейчас дело?",
+      "required": true,
+      "options": [
+        { "value": "paid", "label": "Деньги уже выплачены" },
+        { "value": "repair", "label": "Автомобиль уже отремонтирован на СТО" },
+        { "value": "refused", "label": "Получен отказ или не устраивает сумма" },
+        { "value": "pending", "label": "Заявление рассматривается" },
+        { "value": "not_applied", "label": "Ещё не обращался в страховую" }
+      ],
+      "next": "complete"
+    },
+    "complete": {
+      "id": "complete",
+      "type": "info",
+      "title": "Предварительная информация собрана",
+      "description": "Теперь уточним данные автомобиля и страхового дела. После этого можно будет добавить документы и фотографии.",
+      "actionLabel": "Перейти к данным автомобиля"
+    }
+  }
+}

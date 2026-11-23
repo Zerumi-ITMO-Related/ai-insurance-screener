@@ -1,0 +1,228 @@
+package com.honestdamage.screener
+
+import com.honestdamage.screener.config.AppConfig
+import com.honestdamage.screener.model.AttachmentMetadata
+import com.honestdamage.screener.model.CaseDetails
+import com.honestdamage.screener.model.DocumentKind
+import com.honestdamage.screener.model.InsuranceType
+import com.honestdamage.screener.model.QuestionnaireFlow
+import com.honestdamage.screener.model.ScreeningReport
+import com.honestdamage.screener.model.ScreeningStatus
+import com.honestdamage.screener.model.SurveyAnswer
+import com.honestdamage.screener.screening.ScreeningCaseRecord
+import com.honestdamage.screener.screening.ScreeningRepository
+import com.honestdamage.screener.screening.ScreeningInput
+import com.honestdamage.screener.screening.AiAnalysisService
+import com.honestdamage.screener.screening.AiAnalysisResult
+import io.ktor.client.request.get
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentDisposition
+import io.ktor.http.ContentType
+import io.ktor.http.Headers
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.client.request.forms.MultiPartFormDataContent
+import io.ktor.client.request.forms.formData
+import io.ktor.server.testing.testApplication
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class ApiRoutesTest {
+    @Test
+    fun `questionnaire endpoint serves the backend graph`() = testApplication {
+        val repository = RecordingRepository()
+        application {
+            module(
+                config = testConfig(),
+                repositoryOverride = repository,
+            )
+        }
+
+        val response = client.get("/api/questionnaire")
+        val flow = Json.decodeFromString<QuestionnaireFlow>(response.bodyAsText())
+
+        assertEquals(HttpStatusCode.OK, response.status)
+        assertEquals("1.0", flow.schemaVersion)
+        assertEquals("where", flow.startNodeId)
+        assertTrue(flow.nodes.containsKey("complete"))
+        flow.nodes.values.forEach { node ->
+            node.next?.let { next ->
+                assertNotNull(flow.nodes[next], "Unknown next node '$next' from '${node.id}'.")
+            }
+            node.transitions?.values?.forEach { next ->
+                assertNotNull(flow.nodes[next], "Unknown transition target '$next' from '${node.id}'.")
+            }
+        }
+    }
+
+    @Test
+    fun `analyze returns an explicit placeholder and persists only file metadata`() = testApplication {
+        val repository = RecordingRepository()
+        val analysisService = RecordingAnalysisService()
+        application {
+            module(
+                config = testConfig(),
+                repositoryOverride = repository,
+                aiAnalysisServiceOverride = analysisService,
+            )
+        }
+
+        val response = client.post("/api/screenings/analyze") {
+            setBody(multipartBody(fileBytes = byteArrayOf(1, 2, 3)))
+        }
+        val report = Json.decodeFromString<ScreeningReport>(response.bodyAsText())
+        val saved = assertNotNull(repository.saved)
+
+        assertEquals(HttpStatusCode.OK, response.status)
+        assertEquals(ScreeningStatus.INSUFFICIENT, report.status)
+        assertNull(report.rawDifference)
+        assertNull(report.aiAssessment)
+        assertEquals(125_000.0, report.paidAmount)
+        assertTrue("CASE-[A-F0-9]{8}".toRegex().matches(report.caseNumber))
+        assertEquals(listOf(DocumentKind.DAMAGE_PHOTOS), saved.attachmentKinds)
+        assertEquals(report.caseNumber, saved.report.caseNumber)
+        assertEquals("Toyota Corolla", report.vehicleLabel)
+        assertEquals(
+            listOf(1.toByte(), 2.toByte(), 3.toByte()),
+            assertNotNull(analysisService.input).attachments.single().bytes.toList(),
+        )
+    }
+
+    @Test
+    fun `analyze rejects a file above the configured limit`() = testApplication {
+        val repository = RecordingRepository()
+        application {
+            module(
+                config = testConfig().copy(maxFileBytes = 2),
+                repositoryOverride = repository,
+            )
+        }
+
+        val response = client.post("/api/screenings/analyze") {
+            setBody(multipartBody(fileBytes = byteArrayOf(1, 2, 3)))
+        }
+
+        assertEquals(HttpStatusCode.PayloadTooLarge, response.status)
+        assertTrue(response.bodyAsText().contains("payload_too_large"))
+        assertNull(repository.saved)
+    }
+
+    @Test
+    fun `analyze rejects malformed amounts`() = testApplication {
+        val repository = RecordingRepository()
+        application {
+            module(
+                config = testConfig(),
+                repositoryOverride = repository,
+            )
+        }
+
+        val response = client.post("/api/screenings/analyze") {
+            setBody(multipartBody(paidAmount = "not-a-number"))
+        }
+
+        assertEquals(HttpStatusCode.BadRequest, response.status)
+        assertTrue(response.bodyAsText().contains("invalid_request"))
+        assertNull(repository.saved)
+    }
+
+    @Test
+    fun `analyze rejects oversized JSON fields`() = testApplication {
+        val repository = RecordingRepository()
+        application {
+            module(
+                config = testConfig(),
+                repositoryOverride = repository,
+            )
+        }
+
+        val response = client.post("/api/screenings/analyze") {
+            setBody(multipartBody(answersOverride = "x".repeat(1024 * 1024 + 1)))
+        }
+
+        assertEquals(HttpStatusCode.PayloadTooLarge, response.status)
+        assertNull(repository.saved)
+    }
+}
+
+private class RecordingRepository : ScreeningRepository {
+    var saved: ScreeningCaseRecord? = null
+
+    override suspend fun save(record: ScreeningCaseRecord) {
+        saved = record
+    }
+}
+
+private class RecordingAnalysisService : AiAnalysisService {
+    var input: ScreeningInput? = null
+
+    override suspend fun analyze(input: ScreeningInput): AiAnalysisResult {
+        this.input = input
+        return AiAnalysisResult.Unavailable
+    }
+}
+
+private fun testConfig() = AppConfig(corsAllowedHosts = listOf("localhost:5173"))
+
+private fun multipartBody(
+    paidAmount: String = "125 000",
+    fileBytes: ByteArray? = null,
+    answersOverride: String? = null,
+): MultiPartFormDataContent {
+    val json = Json { explicitNulls = false }
+    val answers = listOf(
+        SurveyAnswer(
+            questionId = "policy-type",
+            questionTitle = "По какому полису?",
+            value = "osago",
+            label = "ОСАГО",
+        ),
+    )
+    val details = CaseDetails(
+        insuranceType = InsuranceType.OSAGO,
+        insurer = "Страховая",
+        paidAmount = paidAmount,
+        repairEstimate = "150 000",
+        vehicleMake = "Toyota",
+        vehicleModel = "Corolla",
+        vehicleYear = "2020",
+        franchise = "",
+        damages = listOf("Бампер"),
+    )
+    val attachments = if (fileBytes == null) {
+        emptyList()
+    } else {
+        listOf(AttachmentMetadata(name = "damage.jpg", kind = DocumentKind.DAMAGE_PHOTOS))
+    }
+
+    return MultiPartFormDataContent(
+        formData {
+            append("answers", answersOverride ?: json.encodeToString(answers))
+            append("details", json.encodeToString(details))
+            append("attachments", json.encodeToString(attachments))
+            if (fileBytes != null) {
+                append(
+                    "files",
+                    fileBytes,
+                    Headers.build {
+                        append(HttpHeaders.ContentType, ContentType.Image.JPEG.toString())
+                        append(
+                            HttpHeaders.ContentDisposition,
+                            ContentDisposition.File.withParameter(
+                                ContentDisposition.Parameters.FileName,
+                                "damage.jpg",
+                            ).toString(),
+                        )
+                    },
+                )
+            }
+        },
+    )
+}

@@ -1,9 +1,11 @@
 # Dependencies
 **/node_modules/
+**/.gradle/
 
 # Build output
 **/dist/
 **/build/
+**/out/
 **/coverage/
 
 # Local environment
