@@ -87,7 +87,7 @@ def download_parts() -> None:
     print(f"Скачиваю {CARPARTS_ZIP}")
     with urllib.request.urlopen(CARPARTS_ZIP) as response, zip_path.open("wb") as handle:
       handle.write(response.read())
-    safe_extract(zip_path, CARPARTS_DIR.parent)
+    safe_extract(zip_path, CARPARTS_DIR)
     zip_path.unlink(missing_ok=True)
 
   # Структура архива: carparts-seg/images/{train,val,test} + carparts-seg/labels/...
