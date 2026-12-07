@@ -1,5 +1,4 @@
 # Данные, веса и прогоны в git не коммитятся (CarDD — research-only, carparts-seg/Ultralytics — AGPL-3.0).
-data/
 runs/
 weights/
 exports/
