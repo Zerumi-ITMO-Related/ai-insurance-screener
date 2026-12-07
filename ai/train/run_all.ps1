@@ -36,7 +36,7 @@ $RepoRoot = Split-Path -Parent $TrainDir
 function Invoke-WslCommand([string]$Command) {
   wsl -d $Distro -- bash -lc $Command
   if ($LASTEXITCODE -ne 0) {
-    throw "WSL завершился с кодом $LASTEXITCODE: $Command"
+    throw "WSL завершился с кодом ${LASTEXITCODE}: $Command"
   }
 }
 
@@ -66,7 +66,11 @@ if ($gpuLine -notmatch "RTX 5070 Ti") {
 }
 $cudaVersion = $null
 foreach ($line in (nvidia-smi)) {
-  if ($line -match "CUDA Version:\s*(\d+\.\d+)") { $cudaVersion = [double]$Matches[1]; break }
+  # Драйверы 610+ пишут "CUDA UMD Version: X.Y", старые — "CUDA Version: X.Y"
+  if ($line -match "CUDA(?:\s+UMD)?\s+Version:\s*(\d+\.\d+)") {
+    $cudaVersion = [double]$Matches[1]
+    break
+  }
 }
 if (-not $cudaVersion) {
   throw "nvidia-smi не показал CUDA Version — непонятно, какая версия поддерживается"
