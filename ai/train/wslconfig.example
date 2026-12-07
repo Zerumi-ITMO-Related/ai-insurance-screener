@@ -1,0 +1,17 @@
+# .wslconfig — копия кладётся в C:\Users\<ты>\.wslconfig (в профиле Windows, не внутри WSL),
+# затем `wsl --shutdown` и повторный запуск WSL.
+#
+# Рассчитано на хост 32 ГБ RAM: 24 ГБ WSL, 8 остаются Windows.
+# processors укажи равным числу логических ядер хоста.
+#
+# Без этого файла WSL2 по умолчанию берёт 50% памяти хоста (16 ГБ внутри среды).
+# Если verify_env.py показывает ~16 ГБ RAM при 32 ГБ на хосте — это лимит WSL,
+# а не нехватка памяти.
+
+[wsl2]
+memory=24GB
+processors=8
+swap=16GB
+
+[experimental]
+autoMemoryReclaim=gradual

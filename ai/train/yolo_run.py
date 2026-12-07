@@ -1,0 +1,212 @@
+"""Общий бегун Ultralytics для damage (детекция) и parts (сегментация).
+
+Правило из AGENTS.md: любой прогон начинается со smoke в 1 эпоху с замером пика
+VRAM и сек/эпоха. Если пик выше запаса GPU — снижать imgsz/batch, а не «терпеть»
+swap. Это же правило реализовано здесь: `--smoke` ставит 1 эпоху и imgsz=640 и
+печатает экстраполяцию на полный прогон.
+
+Не вызывать напрямую: train_damage.py и train_parts.py задают пресет.
+"""
+
+from __future__ import annotations
+
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from common import AI_DIR, RUNS_DIR, die, dump_json  # noqa: E402
+
+PRESETS = {
+  "damage": {
+    "config": "configs/damage.yaml",
+    "generated": AI_DIR / "data" / "cardd-yolo" / "dataset.yaml",
+    "model": "yolo11m.pt",
+    "smoke_imgsz": 640,
+    "imgsz": 1024,
+    "epochs": 100,
+    "batch": 8,
+  },
+  "parts": {
+    "config": "configs/parts.yaml",
+    "generated": AI_DIR / "data" / "carparts-seg" / "dataset.yaml",
+    "model": "yolo11m-seg.pt",
+    "smoke_imgsz": 640,
+    "imgsz": 1024,
+    "epochs": 100,
+    "batch": 8,
+  },
+}
+
+
+def resolve_data(preset: dict, explicit: str | None) -> Path:
+  if explicit:
+    path = Path(explicit)
+    if not path.exists():
+      die(f"Нет {path}")
+    return path
+  if preset["generated"].exists():
+    return preset["generated"]
+  die(
+    f"Нет {preset['generated']}. Скачай датасет и конвертируй:\n"
+    f"  python ai/train/data/download.py --dataset {'cardd' if preset is PRESETS['damage'] else 'parts'}\n"
+    f"  python ai/train/data/coco_to_yolo.py   (только для damage)"
+  )
+  return Path()
+
+
+def peak_gib() -> float:
+  try:
+    import torch
+
+    if torch.cuda.is_available():
+      return torch.cuda.max_memory_allocated() / 1024**3
+  except Exception:  # noqa: BLE001
+    pass
+  return 0.0
+
+
+def epoch_seconds(save_dir: Path) -> float | None:
+  """Среднее время эпохи из results.csv Ultralytics (колонка time)."""
+  csv = save_dir / "results.csv"
+  if not csv.exists():
+    return None
+  lines = csv.read_text(encoding="utf-8").strip().splitlines()
+  if len(lines) < 2:
+    return None
+  header = [h.strip() for h in lines[0].split(",")]
+  try:
+    index = header.index("time")
+  except ValueError:
+    return None
+  values: list[float] = []
+  for line in lines[1:]:
+    cells = line.split(",")
+    if len(cells) > index:
+      try:
+        values.append(float(cells[index].strip()))
+      except ValueError:
+        continue
+  if not values:
+    return None
+  # Ultralytics пишет накопленное время — берём прирост последнего epoch.
+  return values[-1] / len(values)
+
+
+def run(preset_name: str, argv: list[str]) -> int:
+  import argparse
+
+  preset = PRESETS[preset_name]
+  parser = argparse.ArgumentParser(description=f"Обучение {preset_name} (Ultralytics YOLO)")
+  parser.add_argument("--data", help="yaml датасета; по умолчанию сгенерированный после скачивания")
+  parser.add_argument("--model", default=preset["model"], help="вес Ultralytics, например yolo11m.pt")
+  parser.add_argument("--epochs", type=int, default=preset["epochs"])
+  parser.add_argument("--imgsz", type=int, default=preset["imgsz"])
+  parser.add_argument("--batch", type=int, default=preset["batch"])
+  parser.add_argument("--device", default="0")
+  parser.add_argument("--workers", type=int, default=6, help="4–6: больше не значит быстрее на 32 GiB RAM")
+  parser.add_argument("--seed", type=int, default=20261207)
+  parser.add_argument("--patience", type=int, default=30, help="ранний стоп по плато")
+  parser.add_argument("--name", default=preset_name)
+  parser.add_argument("--resume", action="store_true", help="продолжить последний прогон того же имени")
+  parser.add_argument(
+    "--smoke",
+    action="store_true",
+    help="1 эпоха @ imgsz=640: замер пика VRAM и сек/эпоха перед полным прогоном",
+  )
+  parser.add_argument(
+    "--freeze",
+    type=int,
+    default=0,
+    help="заморозить первые N слоёв backbone — полезно, когда данных мало",
+  )
+  args = parser.parse_args(argv)
+
+  data = resolve_data(preset, args.data)
+  epochs = 1 if args.smoke else args.epochs
+  imgsz = preset["smoke_imgsz"] if args.smoke else args.imgsz
+  # Smoke пишет в отдельный каталог: иначе полный прогон того же имени получил бы
+  # суффикс «2», и пути к best.pt в документации разошлись бы с реальностью.
+  run_name = f"{args.name}-smoke" if args.smoke else args.name
+
+  try:
+    from ultralytics import YOLO
+  except ImportError:
+    die("Нужен ultralytics: pip install -r ai/train/requirements.txt")
+
+  import torch
+
+  if str(args.device).isdigit() and not torch.cuda.is_available():
+    die(
+      f"--device={args.device} требует CUDA, а её нет. Обучение только на боксе с RTX 5070 Ti "
+      "(WSL2, torch cu128) — на MacBook Air M1 прогоны не выполняются."
+    )
+
+  model = YOLO(args.model)
+  start = time.perf_counter()
+  results = model.train(
+    data=str(data),
+    epochs=epochs,
+    imgsz=imgsz,
+    batch=args.batch,
+    device=args.device,
+    workers=args.workers,
+    seed=args.seed,
+    patience=args.patience,
+    cache=False,  # кеш 2816 фото высокого разрешения съедает память целиком
+    resume=args.resume,
+    freeze=args.freeze or None,
+    project=str(RUNS_DIR),
+    name=run_name,
+    plots=True,
+    val=True,
+  )
+  elapsed = time.perf_counter() - start
+
+  save_dir = Path(getattr(results, "save_dir", RUNS_DIR / run_name))
+  per_epoch = epoch_seconds(save_dir)
+  peak = peak_gib()
+
+  raw_metrics = getattr(results, "results_dict", None) or {}
+  metrics = {}
+  for key, value in raw_metrics.items():
+    try:
+      metrics[key] = round(float(value), 4)
+    except (TypeError, ValueError):
+      metrics[key] = str(value)
+
+  summary = {
+    "preset": preset_name,
+    "data": str(data),
+    "model": args.model,
+    "epochs": epochs,
+    "imgsz": imgsz,
+    "batch": args.batch,
+    "workers": args.workers,
+    "seed": args.seed,
+    "freeze": args.freeze,
+    "smoke": args.smoke,
+    "wall_seconds": round(elapsed, 1),
+    "epoch_seconds": round(per_epoch, 2) if per_epoch else None,
+    "peak_vram_gib": round(peak, 2),
+    "save_dir": str(save_dir),
+    "metrics": metrics,
+  }
+  dump_json(save_dir / "train_summary.json", summary)
+
+  print(f"Пик VRAM: {peak:.2f} GiB; время {elapsed:.0f} с; сек/эпоха {per_epoch or 'нет данных'}")
+  if peak > 14.0:
+    print("! Пик больше 14 GiB при 16 GiB GPU: снижай imgsz (1024→768) или batch, а не жди чуда")
+  if args.smoke and per_epoch:
+    full = per_epoch * preset["epochs"]
+    print(
+      f"Экстраполяция полного прогона ({preset['epochs']} эпох @ imgsz={preset['imgsz']}): "
+      f"≈{full / 3600:.1f} ч. imgsz=1024 дороже, чем 640: умножь на ~2–3"
+    )
+    print(f"Дальше: python ai/train/train_{preset_name}.py --name {preset_name}")
+  return 0
+
+
+if __name__ == "__main__":
+  die("Используй train_damage.py или train_parts.py")

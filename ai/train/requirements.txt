@@ -1,0 +1,30 @@
+# Зависимости тренировочного бокса (WSL2 + RTX 5070 Ti).
+#
+# Версии указаны диапазонами нарочно: точные сборки cu128 выходят чаще, чем
+# релизы пакетов, а фактические версии фиксирует verify_env.py в runs/env.json
+# и в MODEL_CARD.md. Ставить из индекс-URL PyTorch, иначе pip возьмёт CPU-сборку:
+#
+#   pip install -r requirements.txt --extra-index-url https://download.pytorch.org/whl/cu128
+#
+# RTX 5070 Ti — Blackwell (sm_120): нужен драйвер CUDA 12.8+ и сборка torch с sm_120,
+# иначе обучение не запустится. Драйвер CUDA ставится на Windows, НЕ внутри WSL.
+
+--extra-index-url https://download.pytorch.org/whl/cu128
+torch>=2.7
+torchvision>=0.22
+ultralytics>=8.3
+huggingface_hub>=0.26
+pyyaml>=6.0
+numpy>=1.26
+pillow>=10
+scikit-learn>=1.5
+tqdm>=4.66
+
+# Для проверки ONNX-экспорта на CPU (инференс в проде тоже ONNX Runtime fp16).
+onnxruntime>=1.19
+
+# Опционально: датасет severity тянется с Roboflow.
+# roboflow>=1.1
+
+# Опционально: если захочешь второй GPU-провайдер для ONNX.
+# onnxruntime-gpu>=1.19

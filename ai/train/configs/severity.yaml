@@ -1,0 +1,41 @@
+# Карта «класс датасета → категория сложности» для severity-классификатора.
+#
+# Целевые метки — НЕ light/moderate/severe, а категория сложности 1/2/3 по
+# приложению 3 Положения ЦБ РФ № 755-П (нормо-час берётся из таблицы
+# «площадь × категория»). Карта ниже — промежуточная из
+# docs/ai-damage-research-notes.md §5 и она provisional: окончательная
+# возможна только после того, как справочник методики получит human_verified.
+# Поэтому train_severity.py требует флаг --confirm-provisional-map.
+#
+# Класс без maps попадает в список «немаппится» и скрипт останавливается —
+# метку нельзя додумывать.
+
+classes:
+  0: cat1
+  1: cat2
+  2: cat3
+
+# Точные совпадения имён классов (как в экспорте Roboflow/Ultralytics).
+exact_map:
+  dent: cat2
+  scratch: cat2
+  crack: cat2
+  glass-shatter: cat3
+  glass_shatter: cat3
+  glass shatter: cat3
+  lamp-broken: cat3
+  lamp_broken: cat3
+  tire-flat: cat3
+  flat-tire: cat3
+  detachment: cat3
+  glass-crack: cat3
+  moderate-deformation: cat2
+  moderate-dent: cat2
+  moderate-scratch: cat2
+  paint-chips: cat1
+
+# Правила по префиксу, когда у датасета есть graded-классы (minor-*, moderate-*).
+prefix_map:
+  minor-: cat1
+  moderate-: cat2
+  severe-: cat3
