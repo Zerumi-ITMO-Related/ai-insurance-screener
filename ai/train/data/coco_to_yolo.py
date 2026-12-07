@@ -133,6 +133,8 @@ def main() -> int:
     die(f"Нет {samples_path} — сначала python ai/train/data/download.py --dataset cardd")
   with samples_path.open("r", encoding="utf-8") as handle:
     samples = json.load(handle)
+  if isinstance(samples, dict) and isinstance(samples.get("samples"), list):
+    samples = samples["samples"]
   if not isinstance(samples, list):
     die("samples.json должен быть списком записей")
 
