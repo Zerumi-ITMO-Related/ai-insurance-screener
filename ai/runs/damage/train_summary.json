@@ -1,0 +1,23 @@
+{
+  "batch": 8,
+  "data": "/home/zerumi/ai-insurance-screener/ai/data/cardd-yolo/dataset.yaml",
+  "epoch_seconds": 35.73,
+  "epochs": 100,
+  "freeze": 0,
+  "imgsz": 1024,
+  "metrics": {
+    "fitness": 0.5412,
+    "metrics/mAP50(B)": 0.7094,
+    "metrics/mAP50-95(B)": 0.5412,
+    "metrics/precision(B)": 0.7863,
+    "metrics/recall(B)": 0.6803
+  },
+  "model": "yolo11m.pt",
+  "peak_vram_gib": 9.45,
+  "preset": "damage",
+  "save_dir": "/home/zerumi/ai-insurance-screener/ai/runs/damage",
+  "seed": 20261207,
+  "smoke": false,
+  "wall_seconds": 3583.8,
+  "workers": 6
+}
