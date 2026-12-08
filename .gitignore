@@ -17,6 +17,14 @@
 *.log
 .DS_Store
 
+# Веса и выгруженные модели (Ultralytics — AGPL-3.0, CarDD — research-only): в git не класть
+*.pt
+*.onnx
+*.zip
+
+# Случайно созданные в корне прогоны Ultralytics (ai/runs/ — не трогать, там сводные отчёты)
+/runs/
+
 # Editor settings
 .idea/
 .vscode/*
