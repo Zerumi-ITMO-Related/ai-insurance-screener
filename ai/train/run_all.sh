@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
-# Один шаг для тренировочного бокса (RTX 5070 Ti, WSL2): R0 → данные → R1 → R2 → R3 → R5.
+# Единственный прогон на тренировочном боксе (RTX 5070 Ti, WSL2): damage-детектор
+# с МАСКАМИ (сегментация), потому что калькулятору нужна площадь повреждения, а не
+# прямоугольник. Прежний прогон (damage-боксы + parts) закрыт: его модели получены
+# и лежат вне git, повторять их не нужно.
 #
 # Запуск внутри WSL из клона репозитория:
 #   bash ai/train/run_all.sh
@@ -8,13 +11,17 @@
 # он вызывает этот файл, и с ним весь алгоритм действительно в одно действие.
 #
 # Флаги:
-#   --stages r0,data,r1,r2,r3,r5   какие этапы выполнить (по умолчанию все)
-#   --imgsz N                      переопределить imgsz для полных прогонов
-#   --epochs N                     переопределить число эпох
-#   --with-severity                добавить R4: нужен Roboflow-доступ и подтверждённая карта меток
+#   --stages r0,data,r1,r2,r5  какие этапы выполнить (по умолчанию все)
+#   --imgsz N                  переопределить imgsz для полного прогона
+#   --epochs N                 переопределить число эпох
+#   --fresh                    удалить выходы прежнего прогона в ai/runs, кроме logs/
+#                              и env.json; ai/weights и ai/exports не трогает никогда
+#   --pack                     в конце собрать артефакты в tar для возврата на Mac
 #
-# R4 по умолчанию не запускается: метки severity — категории сложности приложения 3
-# Положения 755-П, а справочника методики ещё нет.
+# Вне рутины здесь: carparts-seg (part-детектор уже обучен и выгружен — train_parts.py
+# остаётся на случай переналадки) и severity R4 (метки — категории сложности
+# приложения 3 Положения 755-П, справочника методики ещё нет: train_severity.py,
+# запуск только с --confirm-provisional-map и только по решению человека).
 #
 # Всё, что создаётся (ai/data, ai/runs, ai/weights, ai/exports), в .gitignore —
 # прогон не оставляет следов в коммите.
@@ -34,8 +41,9 @@ mkdir -p "$LOG_DIR"
 LOG="$LOG_DIR/run_all_$(date +%Y%m%d-%H%M%S).log"
 exec > >(tee -a "$LOG") 2>&1
 
-STAGES="r0,data,r1,r2,r3,r5"
-WITH_SEVERITY=0
+STAGES="r0,data,r1,r2,r5"
+PACK=0
+FRESH=0
 IMGSZ=""
 EPOCHS=""
 
@@ -44,8 +52,9 @@ while [[ $# -gt 0 ]]; do
     --stages) STAGES="$2"; shift 2 ;;
     --imgsz) IMGSZ="$2"; shift 2 ;;
     --epochs) EPOCHS="$2"; shift 2 ;;
-    --with-severity) WITH_SEVERITY=1; shift ;;
-    -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
+    --fresh) FRESH=1; shift ;;
+    --pack) PACK=1; shift ;;
+    -h|--help) sed -n '2,26p' "$0"; exit 0 ;;
     *) echo "неизвестный флаг: $1 (сюда только флаги из --help)"; exit 2 ;;
   esac
 done
@@ -72,6 +81,12 @@ source "$VENV/bin/activate"
 say "Python $(python -V 2>&1) в $VENV"
 pip install -q -r "$TRAIN/requirements.txt"
 
+if [[ "$FRESH" == "1" ]]; then
+  say "Светлый старт — удаляю выходы прежнего прогона в $RUNS (кроме logs/ и env.json)"
+  find "$RUNS" -mindepth 1 -maxdepth 1 ! -name logs ! -name env.json -print -exec rm -rf {} + 2>/dev/null || true
+  echo "Веса и экспорты (ai/weights, ai/exports) не тронуты: это результат, а не мусор прогона."
+fi
+
 stage_r0() {
   say "R0 — проверка окружения (без выхода 0 дальше не идём)"
   python "$TRAIN/verify_env.py"
@@ -80,9 +95,9 @@ stage_r0() {
 stage_data() {
   say "Данные — CarDD (research-only, в git не кладётся)"
   python "$TRAIN/data/download.py" --dataset cardd
-  python "$TRAIN/data/coco_to_yolo.py"
-  say "Данные — carparts-seg (AGPL-3.0)"
-  python "$TRAIN/data/download.py" --dataset parts
+  # --seg: полигоны CarDD вместо боксов. Без них маска повреждения не существует,
+  # а значит нет площади в м² и нормо-часов.
+  python "$TRAIN/data/coco_to_yolo.py" --seg
 }
 
 train_args=()
@@ -93,67 +108,44 @@ stage_r1() {
   say "R1 — smoke: 1 эпоха @ imgsz=640, замер пика VRAM"
   python "$TRAIN/train_damage.py" --smoke
   echo "VRAM после smoke: $(gpu_mem)"
-  python "$TRAIN/train_parts.py" --smoke
   python - "$RUNS" <<'PY'
 import json
 import sys
 from pathlib import Path
 
-runs = Path(sys.argv[1])
-for name in ("damage", "parts"):
-  summary = runs / f"{name}-smoke" / "train_summary.json"
-  if not summary.exists():
-    print(f"! {name}: нет {summary} — smoke не отработал, полный прогон не запускать")
-    continue
-  data = json.loads(summary.read_text(encoding="utf-8"))
-  peak = float(data["peak_vram_gib"])
-  print(f"{name}: пик VRAM {peak:.2f} GiB, сек/эпоха {data['epoch_seconds']}")
-  if peak > 14:
-    print(f"  → полный прогон только с пониженным imgsz: bash ai/train/run_all.sh --stages r2,r3,r5 --imgsz 768")
+summary = Path(sys.argv[1]) / "damage-seg-smoke" / "train_summary.json"
+if not summary.exists():
+  print(f"! Нет {summary} — smoke не отработал, полный прогон не запускать")
+  raise SystemExit(1)
+data = json.loads(summary.read_text(encoding="utf-8"))
+peak = float(data["peak_vram_gib"])
+print(f"damage-seg: пик VRAM {peak:.2f} GiB, сек/эпоха {data['epoch_seconds']}")
+if peak > 14:
+  print("  → полный прогон только с пониженным imgsz: bash ai/train/run_all.sh --stages r2,r5 --imgsz 768")
 PY
 }
 
 stage_r2() {
-  say "R2 — damage detector: CarDD, 6 классов"
-  python "$TRAIN/train_damage.py" --name damage ${train_args[@]+"${train_args[@]}"}
-}
-
-stage_r3() {
-  say "R3 — part detector: carparts-seg, 23 класса (сегментация)"
-  python "$TRAIN/train_parts.py" --name parts ${train_args[@]+"${train_args[@]}"}
-}
-
-stage_r4() {
-  say "R4 — severity: кропы по категориям сложности + мелкий CNN"
-  python "$TRAIN/data/download.py" --dataset severity
-  python "$TRAIN/data/crops_from_yolo.py"
-  python "$TRAIN/train_severity.py" --smoke --confirm-provisional-map
-  python "$TRAIN/train_severity.py" --confirm-provisional-map --name severity
+  say "R2 — damage detector с масками: CarDD, 6 классов, сегментация"
+  python "$TRAIN/train_damage.py" ${train_args[@]+"${train_args[@]}"}
 }
 
 stage_r5() {
   say "R5 — метрики по каждому классу, confusion matrix, ONNX, MODEL_CARD"
-  for task in damage parts; do
-    weights="$RUNS/$task/weights/best.pt"
-    if [[ -f "$weights" ]]; then
-      python "$TRAIN/eval.py" --task "$task" --weights "$weights"
-      python "$TRAIN/export_onnx.py" --weights "$weights" --name "$task"
-    else
-      echo "! Нет $weights — для $task не было полного прогона, этап пропущен"
-    fi
-  done
-  if [[ -f "ai/weights/severity.pt" ]]; then
-    python "$TRAIN/eval.py" --task severity --weights ai/weights/severity.pt
+  weights="$RUNS/damage-seg/weights/best.pt"
+  if [[ ! -f "$weights" ]]; then
+    echo "! Нет $weights — полного прогона R2 не было; этап пропущен"
+    return 0
   fi
+  python "$TRAIN/eval.py" --task damage-seg --weights "$weights"
+  # NMS в граф не кладём: экспорт с nms=True на Blackwell/CPU падает чаще, чем
+  # работает. Граф отдаёт сырые якоря, постобработка — на стороне сервиса, и
+  # это записано в damage-seg-onnx.json (nms_in_graph, sigmoid_in_graph, формы).
+  python "$TRAIN/export_onnx.py" --weights "$weights" --name damage-seg
   python "$TRAIN/manifest.py"
 }
 
-stages=(r0 data r1 r2 r3)
-if [[ "$WITH_SEVERITY" == "1" ]]; then
-  stages+=(r4)
-fi
-stages+=(r5)
-
+stages=(r0 data r1 r2 r5)
 for stage in "${stages[@]}"; do
   if wants "$stage"; then
     "stage_$stage"
@@ -163,8 +155,9 @@ for stage in "${stages[@]}"; do
 done
 
 say "Готово — артефакты"
-for artifact in "$RUNS"/env.json "$RUNS"/*-smoke/train_summary.json "$RUNS"/*/train_summary.json \
-  "$RUNS"/*-metrics.json "$RUNS"/MODEL_CARD.md ai/exports/*.onnx ai/exports/*-onnx.json ai/weights/*.pt; do
+for artifact in "$RUNS"/env.json "$RUNS"/damage-seg-smoke/train_summary.json "$RUNS"/damage-seg/train_summary.json \
+  "$RUNS"/damage-seg-metrics.json "$RUNS"/MODEL_CARD.md ai/exports/damage-seg.onnx ai/exports/damage-seg-onnx.json \
+  ai/weights/damage-seg.pt "$RUNS/damage-seg/weights/best.pt"; do
   if [[ -e "$artifact" ]]; then
     printf '  %s\n' "$artifact"
   fi
@@ -172,4 +165,9 @@ done
 echo
 echo "Полный лог: $LOG"
 echo "Ни датасеты, ни веса, ни прогоны в git не попадают — коммитить здесь нечего."
-echo "Что вернуть в сессию: заполни ai/train/RESULT.md (нужны числа из env.json, train_summary.json и *-metrics.json)."
+
+if [[ "$PACK" == "1" ]]; then
+  bash "$TRAIN/collect_artifacts.sh" --pack
+else
+  echo "Вернуть результат на Mac: bash ai/train/collect_artifacts.sh --pack"
+fi

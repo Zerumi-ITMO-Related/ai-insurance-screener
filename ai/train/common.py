@@ -23,6 +23,7 @@ CONFIGS_DIR = TRAIN_DIR / "configs"
 
 CARDD_RAW_DIR = DATA_DIR / "cardd"
 CARDD_YOLO_DIR = DATA_DIR / "cardd-yolo"
+CARDD_SEG_DIR = DATA_DIR / "cardd-seg"
 CARPARTS_DIR = DATA_DIR / "carparts-seg"
 SEVERITY_RAW_DIR = DATA_DIR / "severity-raw"
 SEVERITY_DIR = DATA_DIR / "severity"

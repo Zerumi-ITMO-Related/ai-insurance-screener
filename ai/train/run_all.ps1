@@ -1,19 +1,25 @@
 # run_all.ps1 — одно действие на Windows-хосте с NVIDIA RTX 5070 Ti.
 #
-# Проверяет Windows-часть, доводит WSL до нужного вида и запускает весь алгоритм
-# (R0 → данные → smoke → R2 → R3 → eval/ONNX/MODEL_CARD) внутри Ubuntu-24.04:
+# Проверяет Windows-часть, доводит WSL до нужного вида и запускает алгоритм
+# (R0 → CarDD-полигоны → smoke → R2 damage-сегментация → eval/ONNX/MODEL_CARD →
+# сбор артефактов) внутри Ubuntu-24.04:
 #
 #   powershell -ExecutionPolicy Bypass -File ai\train\run_all.ps1
+#
+# Это прогон damage-детектора с масками: калькулятору нужна площадь повреждения,
+# а прежний прогон (damage-боксы + part-детектор) закрыт, его модели получены.
 #
 # Флаги:
 #   -Setup             ставит то, чего нет: дистрибутив Ubuntu-24.04, пакеты внутри WSL
 #   -Distro <имя>      дистрибутив WSL (по умолчанию Ubuntu-24.04)
 #   -WslRepo <путь>    куда клонировать репозиторий внутри WSL (по умолчанию ~/ai-insurance-screener)
 #   -Url <адрес>       адрес для клона, если git на Windows недоступен
-#   -Stages <список>   какие этапы выполнить (r0,data,r1,r2,r3,r5)
-#   -Imgsz <N>         imgsz для полных прогонов — например 768 после smoke
-#   -Epochs <N>        число эпох для полных прогонов
-#   -WithSeverity      добавить R4 (нужен Roboflow-доступ, метки пока provisional)
+#   -Stages <список>   какие этапы выполнить (r0,data,r1,r2,r5)
+#   -Imgsz <N>         imgsz для полного прогона — например 768 после smoke
+#   -Epochs <N>        число эпох для полного прогона
+#   -Fresh             удалить выходы прежнего прогона в ai/runs перед стартом
+#                      (ai/weights и ai/exports — обученные модели — не трогает)
+#   -NoPack            не собирать артефакты в tar в конце
 #
 # Что скрипт НЕ делает: не ставит драйвер NVIDIA (это установка на Windows с
 # возможной перезагрузкой — только руками) и не переписывает существующий .wslconfig.
@@ -22,11 +28,12 @@ param(
   [string]$Distro = "Ubuntu-24.04",
   [string]$WslRepo = "~/ai-insurance-screener",
   [string]$Url = "",
-  [string]$Stages = "r0,data,r1,r2,r3,r5",
+  [string]$Stages = "r0,data,r1,r2,r5",
   [int]$Imgsz = 0,
   [int]$Epochs = 0,
   [switch]$Setup,
-  [switch]$WithSeverity
+  [switch]$Fresh,
+  [switch]$NoPack
 )
 
 $ErrorActionPreference = "Stop"
@@ -145,17 +152,26 @@ if ($hasClone -notmatch "yes") {
   Write-Host "  клонирую $Url в $WslRepo"
   Invoke-WslCommand "git clone $Url $WslRepo"
 } else {
-  Write-Host "  обновляю $WslRepo (git pull --ff-only)"
-  Invoke-WslCommand "cd $WslRepo && git pull --ff-only"
+  # reset --hard вместо pull: история репозитория переписывалась (чистка весов), и
+  # ff-only на переписанной истории падает. Игнорируемые файлы прогона (ai/runs,
+  # ai/exports, ai/weights, ai/data) reset не трогает.
+  Write-Host "  обновляю $WslRepo (git fetch + reset --hard origin/main)"
+  Invoke-WslCommand "cd $WslRepo && git fetch origin && git reset --hard origin/main"
 }
 
-Write-Host "== 7. Алгоритм: R0 → данные → smoke → R2 → R3 → R5 =="
+Write-Host "== 7. Алгоритм: R0 → CarDD-полигоны → smoke → R2 damage-seg → R5 =="
 $shArgs = "--stages $Stages"
+if ($Fresh) { $shArgs += " --fresh" }
 if ($Imgsz -gt 0) { $shArgs += " --imgsz $Imgsz" }
 if ($Epochs -gt 0) { $shArgs += " --epochs $Epochs" }
-if ($WithSeverity) { $shArgs += " --with-severity" }
+if (-not $NoPack) { $shArgs += " --pack" }
 Invoke-WslCommand "cd $WslRepo && bash ai/train/run_all.sh $shArgs"
 
 Write-Host ""
 Write-Host "Готово. Артефакты остались в $WslRepo (ai/runs, ai/exports, ai/weights — всё в .gitignore)."
-Write-Host "Чтобы вернуть результат в эту сессию: заполни ai/train/RESULT.md и запушь, либо скопируй вывод R5."
+Write-Host "Возврат в эту сессию: архив из ~/ или C:\Users\Public\ai-artifacts-<дата>.tar (его кладёт --pack),"
+Write-Host "либо `bash ai/train/collect_artifacts.sh --pack` руками. Отчёты числа не заменяют — забираем .onnx и .pt."
+Write-Host ""
+Write-Host "Severity (R4) в рутине не было: метки — категории сложности приложения 3, справочника нет."
+Write-Host "Если на её запуск есть решение человека: download.py --dataset severity, crops_from_yolo.py,"
+Write-Host "train_severity.py --confirm-provisional-map, eval.py --task severity, export_onnx.py --name severity."

@@ -1,5 +1,6 @@
-# Данные, веса и выгруженные модели в git не коммитятся (CarDD — research-only,
-# carparts-seg/Ultralytics — AGPL-3.0). Артефакты инференса передаются отдельно.
+# Данные, веса, выгруженные модели и отчёты прогонов в git не коммитятся
+# (CarDD — research-only, carparts-seg/Ultralytics — AGPL-3.0). В git живёт только
+# код пакета ai/train/; артефакты передаются с бокса отдельно (collect_artifacts.sh).
 # Правила якорные (с leading /): ai/train/data/ — это код, его игнорировать нельзя.
 /data/
 /weights/
@@ -10,18 +11,18 @@ __pycache__/
 *.pt
 *.onnx
 *.zip
+*.tar
+*.tar.gz
 .env
 
-# В ai/runs/ сводные отчёты прогонов (json/md/csv и нормализованные матрицы ошибок)
-# коммитим: это результаты, по которым принимается решение. Остальное — мусор
-# прогонов (веса эпох, кривые, снимки батчей, tensorboard, логи).
-/runs/**
-!runs/
-!runs/*.json
-!runs/*.md
-!runs/*/
-!runs/*/*.json
-!runs/*/*.md
-!runs/*/*.csv
-!runs/*/plots/
-!runs/*/plots/confusion_matrix_normalized.png
+# Выходы прогонов: сводные отчёты (MODEL_CARD.md, *-metrics.json, results.csv,
+# train_summary.json, env.json) — результат, они в git. Всё остальное нет: веса
+# прогонов, графики (confusion_matrix.png дублируют confusion_matrix в JSON)
+# и сырые логи.
+/runs/*/weights/
+/runs/*/plots/
+/runs/logs/
+/runs/**/*.pt
+/runs/**/*.png
+/runs/**/*.jpg
+/runs/**/*.pth

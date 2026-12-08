@@ -7,7 +7,9 @@
 Запуск (из корня репозитория, внутри venv):
   python ai/train/data/download.py --dataset cardd
   python ai/train/data/download.py --dataset parts
-  python ai/train/data/download.py --dataset severity   # нужны env-переменные Roboflow
+  python ai/train/data/download.py --dataset severity   # Roboflow API (env-переменные)
+  python ai/train/data/download.py --dataset severity --from ~/Downloads/export.zip
+      # тот же датасет без API-ключа: zip экспорта YOLOv5, скачанный с Roboflow руками
 """
 
 from __future__ import annotations
@@ -104,14 +106,55 @@ def download_parts() -> None:
   print("Дальше: python ai/train/train_parts.py --smoke")
 
 
-def download_severity() -> None:
-  """Severity-датасет (19-классовой Roboflow-вариант CarDD) требует доступ к проекту."""
+def download_severity(from_path: str | None = None) -> None:
+  """Severity-датасет (19-классовой Roboflow-вариант CarDD).
+
+  Два пути: Roboflow API (нужны переменные окружения) или `--from <путь>` —
+  zip/каталог, который человек скачал с сайта Roboflow руками (Export → YOLOv5).
+  Ключа у нас нет, поэтому второй путь и есть рабочий.
+  """
+  if from_path:
+    src = Path(from_path).expanduser()
+    if not src.exists():
+      die(f"Нет {src} — передай путь к zip или к уже распакованному экспорту")
+    ensure_dir(SEVERITY_RAW_DIR)
+    if src.is_file() and src.suffix == ".zip":
+      print(f"Распаковываю {src} → {SEVERITY_RAW_DIR}")
+      safe_extract(src, SEVERITY_RAW_DIR)
+    elif src.is_dir():
+      if src.resolve() == SEVERITY_RAW_DIR.resolve():
+        pass
+      else:
+        die(f"Каталог {src} не распаковываю: скопируй его содержимое в {SEVERITY_RAW_DIR} "
+            "или передай zip")
+    else:
+      die(f"{src} не zip и не каталог")
+
+    root = SEVERITY_RAW_DIR
+    if not (root / "data.yaml").exists():
+      # Roboflow кладёт экспорт в подкаталог вида <project>-<N>/ — ищем его.
+      subdirs = [p for p in root.iterdir() if (p / "data.yaml").exists()]
+      if len(subdirs) == 1:
+        root = subdirs[0]
+      else:
+        die(
+          f"В {SEVERITY_RAW_DIR} нет data.yaml (нашло подкаталогов с data.yaml: {len(subdirs)}) — "
+          "экспорт не похож на YOLOv5: скачай Export → YOLOv5 и повтори"
+        )
+    splits = [s for s in ("train", "valid", "val", "test") if (root / "images" / s).exists()]
+    if not splits:
+      die(f"В {root} нет images/<split> — структура экспорта не ожидаемая")
+    print(f"Severity-экспорт на месте: {root}, сплиты: {', '.join(splits)}")
+    print("Дальше: python ai/train/data/crops_from_yolo.py --src " + str(root))
+    return
+
   missing = [key for key in ("ROBOFLOW_API_KEY", "ROBOFLOW_WORKSPACE", "ROBOFLOW_PROJECT") if not os.environ.get(key)]
   if missing:
     die(
       "Для severity-датасета не хватает: "
       + ", ".join(missing)
-      + "\nЗадай переменные окружения (workspace/project из Roboflow) и повтори."
+      + "\nВариант без ключа: скачай экспорт с Roboflow (Export → YOLOv5) и запусти"
+      + " download.py --dataset severity --from <путь к zip>."
       + "\nЕсли проекта нет — R4 не запускается: метки severity это категории сложности"
       + " приложения 3, их надо взять из справочника методики, а не из догадок."
     )
@@ -132,6 +175,11 @@ def download_severity() -> None:
 def main() -> None:
   parser = argparse.ArgumentParser(description="Скачать датасеты в ai/data/")
   parser.add_argument("--dataset", choices=["cardd", "parts", "severity", "all"], default="all")
+  parser.add_argument(
+    "--from",
+    dest="from_path",
+    help="для severity: zip или каталог экспорта, скачанный с Roboflow руками (без API-ключа)",
+  )
   args = parser.parse_args()
 
   if args.dataset in ("cardd", "all"):
@@ -139,7 +187,7 @@ def main() -> None:
   if args.dataset in ("parts", "all"):
     download_parts()
   if args.dataset == "severity":
-    download_severity()
+    download_severity(args.from_path)
 
 
 if __name__ == "__main__":

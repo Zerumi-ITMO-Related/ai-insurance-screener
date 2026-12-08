@@ -2,7 +2,7 @@
 # Классы совпадают с DAMAGE_CLASSES в ai/train/common.py — менять синхронно.
 # Лицензия: research-only (CarDD_license.pdf в датасете). В git датасет не коммитится.
 
-path: ../data/cardd-yolo
+path: ../data/cardd-seg
 train: images/train
 val: images/val
 test: images/test

@@ -1,8 +1,12 @@
-"""R2: damage detector — YOLO11-m на CarDD (6 классов: dent, scratch, crack, glass shatter, lamp broken, tire flat).
+"""R2: damage detector — YOLO11-m-seg на CarDD (6 классов: dent, scratch, crack, glass shatter, lamp broken, tire flat).
+
+Модель сегментационная, не детекционная: калькулятору нужна площадь повреждения
+в м², а бокс царапины площади не даёт. Датасет собирается с полигонами
+(`coco_to_yolo.py --seg`); боксовый датасет тренер отвергает явно.
 
 Порядок на боксе:
   python ai/train/train_damage.py --smoke          # R1: 1 эпоха, замер VRAM и сек/эпоха
-  python ai/train/train_damage.py                  # R2: полный прогон, best.pt + метрики
+  python ai/train/train_damage.py                  # R2: полный прогон → ai/runs/damage-seg/
   python ai/train/train_damage.py --resume         # продолжить после обрыва
 
 Важно: метрики статей (AP ≈ 57; scratch 24–33; crack 10–16) получены на чужом

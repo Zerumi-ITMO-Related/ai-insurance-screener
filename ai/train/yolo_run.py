@@ -1,4 +1,4 @@
-"""Общий бегун Ultralytics для damage (детекция) и parts (сегментация).
+"""Общий бегун Ultralytics для damage и parts — оба с сегментацией.
 
 Правило из AGENTS.md: любой прогон начинается со smoke в 1 эпоху с замером пика
 VRAM и сек/эпоха. Если пик выше запаса GPU — снижать imgsz/batch, а не «терпеть»
@@ -16,13 +16,20 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from common import AI_DIR, RUNS_DIR, die, dump_json  # noqa: E402
+from common import CARDD_SEG_DIR, CARPARTS_DIR, RUNS_DIR, die, dump_json, load_yaml  # noqa: E402
 
 PRESETS = {
   "damage": {
     "config": "configs/damage.yaml",
-    "generated": AI_DIR / "data" / "cardd-yolo" / "dataset.yaml",
-    "model": "yolo11m.pt",
+    "generated": CARDD_SEG_DIR / "dataset.yaml",
+    "model": "yolo11m-seg.pt",
+    # Маска, а не бокс: калькулятору нужна площадь повреждения в м², а бокс
+    # царапины площади не даёт. Датасет собирается с --seg.
+    "segmentation": True,
+    # Отдельное имя каталога: прежний боксовый прогон лежал в ai/runs/damage/,
+    # и Ultralytics выдал бы «damage2» вместо понятного результата.
+    "default_name": "damage-seg",
+    "prepare": "python ai/train/data/download.py --dataset cardd\n  python ai/train/data/coco_to_yolo.py --seg",
     "smoke_imgsz": 640,
     "imgsz": 1024,
     "epochs": 100,
@@ -30,8 +37,11 @@ PRESETS = {
   },
   "parts": {
     "config": "configs/parts.yaml",
-    "generated": AI_DIR / "data" / "carparts-seg" / "dataset.yaml",
+    "generated": CARPARTS_DIR / "dataset.yaml",
     "model": "yolo11m-seg.pt",
+    "segmentation": True,
+    "default_name": "parts",
+    "prepare": "python ai/train/data/download.py --dataset parts",
     "smoke_imgsz": 640,
     "imgsz": 1024,
     "epochs": 100,
@@ -40,19 +50,46 @@ PRESETS = {
 }
 
 
+def labels_are_segmentation(data_yaml: Path) -> bool | None:
+  """Форма разметки датасета: у полигона в строке >5 токенов, у бокса ровно 5.
+  None — разметки не найдено, тогда разберётся Ultralytics."""
+  root = data_yaml.parent
+  try:
+    configured = load_yaml(data_yaml).get("path")
+    if configured:
+      root = Path(configured)
+  except SystemExit:  # pyyaml не установлен — ориентируемся на соседний каталог
+    pass
+  labels = root / "labels"
+  if not labels.exists():
+    return None
+  for txt in sorted(labels.rglob("*.txt"))[:1]:
+    lines = txt.read_text(encoding="utf-8").strip().splitlines()
+    if not lines:
+      return None
+    return len(lines[0].split()) > 5
+  return None
+
+
+def require_segmentation(preset: dict, data_yaml: Path) -> None:
+  if preset["segmentation"] and labels_are_segmentation(data_yaml) is False:
+    die(
+      f"{data_yaml} размечен боксами (5 токенов в строке), а пресет `{preset['config']}` требует "
+      f"полигоны: маска из бокса площадь не даёт, и нормо-часов не будет. Пересобери датасет:\n  {preset['prepare']}"
+    )
+
+
 def resolve_data(preset: dict, explicit: str | None) -> Path:
   if explicit:
     path = Path(explicit)
     if not path.exists():
       die(f"Нет {path}")
+    require_segmentation(preset, path)
     return path
   if preset["generated"].exists():
+    require_segmentation(preset, preset["generated"])
     return preset["generated"]
-  die(
-    f"Нет {preset['generated']}. Скачай датасет и конвертируй:\n"
-    f"  python ai/train/data/download.py --dataset {'cardd' if preset is PRESETS['damage'] else 'parts'}\n"
-    f"  python ai/train/data/coco_to_yolo.py   (только для damage)"
-  )
+  die(f"Нет {preset['generated']}. Собери датасет:\n  {preset['prepare']}")
   return Path()
 
 
@@ -108,7 +145,7 @@ def run(preset_name: str, argv: list[str]) -> int:
   parser.add_argument("--workers", type=int, default=6, help="4–6: больше не значит быстрее на 32 GiB RAM")
   parser.add_argument("--seed", type=int, default=20261207)
   parser.add_argument("--patience", type=int, default=30, help="ранний стоп по плато")
-  parser.add_argument("--name", default=preset_name)
+  parser.add_argument("--name", default=preset.get("default_name", preset_name))
   parser.add_argument("--resume", action="store_true", help="продолжить последний прогон того же имени")
   parser.add_argument(
     "--smoke",
@@ -204,7 +241,7 @@ def run(preset_name: str, argv: list[str]) -> int:
       f"Экстраполяция полного прогона ({preset['epochs']} эпох @ imgsz={preset['imgsz']}): "
       f"≈{full / 3600:.1f} ч. imgsz=1024 дороже, чем 640: умножь на ~2–3"
     )
-    print(f"Дальше: python ai/train/train_{preset_name}.py --name {preset_name}")
+    print(f"Дальше: python ai/train/train_{preset_name}.py --name {args.name}")
   return 0
 
 

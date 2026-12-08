@@ -50,20 +50,22 @@ echo "Незакоммиченное: $(git status --porcelain 2>/dev/null | wc 
 echo
 
 show_section "Модели для инференса (главное)" \
-  ai/exports/damage.onnx ai/exports/damage-onnx.json \
+  ai/exports/damage-seg.onnx ai/exports/damage-seg-onnx.json \
   ai/exports/parts.onnx ai/exports/parts-onnx.json \
   ai/exports/severity.onnx ai/exports/severity-onnx.json \
-  ai/weights/damage.pt ai/weights/parts.pt ai/weights/severity.pt \
-  ai/runs/damage/weights/best.pt ai/runs/parts/weights/best.pt \
-  ai/runs/damage-seg/weights/best.pt ai/runs/severity/weights/best.pt ai/weights/severity.pt
+  ai/exports/damage.onnx ai/exports/damage-onnx.json \
+  ai/weights/damage-seg.pt ai/weights/parts.pt ai/weights/severity.pt \
+  ai/weights/damage.pt \
+  ai/runs/damage-seg/weights/best.pt ai/runs/parts/weights/best.pt \
+  ai/runs/damage/weights/best.pt ai/runs/severity/weights/best.pt
 
 echo
 show_section "Сводные отчёты (сравни с тем, что в git)" \
   ai/runs/env.json ai/runs/damage-metrics.json ai/runs/parts-metrics.json \
   ai/runs/damage-seg-metrics.json ai/runs/severity-metrics.json \
-  ai/runs/MODEL_CARD.md ai/runs/damage/results.csv ai/runs/parts/results.csv \
-  ai/runs/damage/train_summary.json ai/runs/parts/train_summary.json \
-  ai/runs/damage/args.yaml ai/runs/parts/args.yaml \
+  ai/runs/MODEL_CARD.md ai/runs/damage-seg/results.csv ai/runs/parts/results.csv \
+  ai/runs/damage-seg/train_summary.json ai/runs/parts/train_summary.json \
+  ai/runs/damage-seg/args.yaml ai/runs/parts/args.yaml \
   ai/runs/logs
 
 echo
@@ -101,14 +103,20 @@ if [ "$PACK" -eq 1 ]; then
     ai/exports/*.json \
     ai/runs/*.json ai/runs/*.md \
     ai/runs/*/results.csv ai/runs/*/train_summary.json ai/runs/*/args.yaml \
-    ai/runs/*/plots/confusion_matrix_normalized.png \
-    ai/runs/logs/*.log ai/data/severity/report.json ai/data/cardd/yolo/report.json; do
+    ai/runs/logs/*.log ai/data/severity/report.json \
+    ai/data/cardd-seg/report.json ai/data/cardd-yolo/report.json; do
     [ -e "$path" ] && mkdir -p "$STAGE/$(dirname "$path")" && cp -a "$path" "$STAGE/$path"
   done
+  # Только модели: last.pt (промежуточный вес) и best.onnx рядом с best.pt (дубль
+  # экспорта) в архив не идут — с ними архив удваивается ни за что.
   while IFS= read -r path; do
     mkdir -p "$STAGE/$(dirname "$path")" && cp -a "$path" "$STAGE/$path"
-  done < <(find ai -maxdepth 5 \( -name '*.pt' -o -name '*.onnx' \) \
-    -not -path 'ai/data/*' -not -path '*/.venv/*' 2>/dev/null | sort)
+  done < <(find ai/exports ai/weights -maxdepth 1 \( -name '*.onnx' -o -name '*.pt' \) 2>/dev/null | sort)
+  while IFS= read -r path; do
+    [ -e "$STAGE/$path" ] && continue
+    mkdir -p "$STAGE/$(dirname "$path")" && cp -a "$path" "$STAGE/$path"
+    echo "  добавил веса из прогона, которых нет в ai/weights: $path"
+  done < <(find ai/runs -maxdepth 3 -name 'best.pt' -not -name 'last.pt' 2>/dev/null | sort)
   if [ -z "$(ls -A "$STAGE" 2>/dev/null)" ]; then
     echo "Собирать нечего: ни весов, ни ONNX, ни отчётов не найдено."
     rm -rf "$STAGE"

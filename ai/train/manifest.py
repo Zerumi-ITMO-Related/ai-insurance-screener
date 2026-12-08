@@ -40,13 +40,16 @@ def dataset_section() -> list[str]:
   sections = ["## Датасеты", ""]
 
   for title, report_path in (
-    ("CarDD → YOLO (damage)", AI_DIR / "data" / "cardd-yolo" / "report.json"),
+    ("CarDD → YOLO с полигонами (damage-seg)", AI_DIR / "data" / "cardd-seg" / "report.json"),
+    ("CarDD → YOLO боксы (старый формат, если есть)", AI_DIR / "data" / "cardd-yolo" / "report.json"),
     ("severity crops", AI_DIR / "data" / "severity" / "report.json"),
   ):
     payload = read_json(report_path)
+    if payload is None and "severity" not in title and "боксы" in title:
+      continue  # боксовый датасет — наследие, карточки о нём не нужно
     sections.append(f"### {title}")
     if payload is None:
-      sections.append(f"Нет `{report_path}` — кропы не сделаны (download.py --dataset severity, crops_from_yolo.py).")
+      sections.append(f"Нет `{report_path}` — датасет не собран (download.py + coco_to_yolo.py --seg, либо crops_from_yolo.py).")
     else:
       for key, value in sorted(payload.items()):
         sections.append(f"- {key}: `{json.dumps(value, ensure_ascii=False)}`")
@@ -108,6 +111,15 @@ def metrics_section() -> list[str]:
       sections.append("|---|---|---|")
       for item in per_class:
         sections.append(f"| {item.get('class')} | {item.get('ap50')} | {item.get('ap')} |")
+    per_class_mask = payload.get("per_class_mask") or []
+    if per_class_mask:
+      sections.append("")
+      sections.append("Маски (AP@50 / AP) — по ним судят о площади, то есть о нормо-часах:")
+      sections.append("")
+      sections.append("| Класс | AP@50 | AP |")
+      sections.append("|---|---|---|")
+      for item in per_class_mask:
+        sections.append(f"| {item.get('class')} | {item.get('ap50')} | {item.get('ap')} |")
     report = payload.get("classification_report")
     if report:
       sections.append("")
@@ -156,21 +168,31 @@ def main() -> int:
     "",
   ]
   lines += dataset_section() + models_section() + metrics_section()
-  lines += [
-    "## Что эти модели не обещают",
-    "",
+  severity_ran = (RUNS_DIR / "severity-metrics.json").exists() or (WEIGHTS_DIR / "severity.pt").exists()
+  caveats = [
     "- Метрики получены на чужом домене (CarDD/carparts-seg). На российские фото клиентов они ниже: eval-набор из реальных обращений ещё не собран, продакшен-метрики не заявляем.",
-    "- Severity обучена по provisional-карте классов → категории сложности приложения 3 Положения 755-П; окончательная метка появляется вместе со справочником методики.",
+  ]
+  if severity_ran:
+    caveats.append(
+      "- Severity обучена по provisional-карте (configs/severity.yaml) → категории сложности приложения 3 Положения 755-П. "
+      "Справочника методики нет, поэтому метка временная и требует подтверждения человеком."
+    )
+  else:
+    caveats.append(
+      "- Severity не обучалась: справочника приложения 3 нет, R4 не запускалась (opt-in `--confirm-provisional-map`). "
+      "Артефактов severity в этом прогоне нет — это не пропуск, а ожидаемый результат."
+    )
+  caveats += [
     "- Площадь повреждения в м² считает не модель, а калибровочный модуль по вертикальной масштабной линейке (приложение 1). Без линейки — `null`.",
     "- Итоговую сумму считает детерминированный калькулятор, не модель.",
     "- Лицензии: CarDD research-only, carparts-seg/Ultralytics AGPL-3.0 — для закрытого продукта вопрос открытый.",
     "",
   ]
+  lines += ["## Что эти модели не обещают", ""] + caveats
 
   out = ensure_dir(RUNS_DIR) / "MODEL_CARD.md"
   out.write_text("\n".join(lines) + "\n", encoding="utf-8")
   print(f"Записано: {out}")
-  print("Перенеси его в RESULT.md и верни с бокса.")
   return 0
 
 

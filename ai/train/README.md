@@ -10,11 +10,25 @@ RTX 5070 Ti. MacBook Air M1 для обучения не используетс�
 **`ai/train/run_all.ps1`** (он проверяет драйвер, доводит WSL и вызывает
 `run_all.sh` внутри Ubuntu).
 
+## Состояние: что уже есть, а что тренируется
+
+| Модель | Статус |
+|---|---|
+| part detector (carparts-seg, сегментация) | обучен и выгружен в ONNX, лежит в `ai/weights/parts.pt` и `ai/exports/parts.onnx` — не переобучается |
+| damage detector в боксах | прогон закрыт: маски не давали, а калькулятору нужна площадь. ONNX остались как эталон сравнения |
+| damage detector с масками (`--seg`) | **то, ради чего сейчас запускают пакет** |
+| severity classifier | не запускалась: метки — категории сложности приложения 3, справочника методики нет |
+
+`run_all` по умолчанию делает именно damage-сегментацию: `--stages r0,data,r1,r2,r5`
+(R2 = `train_damage.py --seg`). Part-детектор и severity в рутине не числятся;
+`train_parts.py` остаётся на случай переналадки, `train_severity.py` — на случай
+решения человека запускать severity по provisional-карте.
+
 ## Что обучается и зачем
 
 | Модель | Датасет | Выход | Место в конвейере |
 |---|---|---|---|
-| damage detector | CarDD (6 классов) | класс, bbox, conf | этап [1] |
+| damage detector | CarDD-сегментация (6 классов, полигоны) | класс, **маска**, conf | этап [1] |
 | part detector | carparts-seg (23 класса, сегментация) | деталь, маска | этап [2] |
 | severity classifier | кропы + карта классов | **категория сложности 1/2/3** (приложение 3 Положения 755-П) | этап [4] |
 
@@ -23,7 +37,8 @@ RTX 5070 Ti. MacBook Air M1 для обучения не используетс�
 `crack → трещина` и т. д. живёт в коде калькулятора, не генерируется моделью.
 
 Площадь в м² — **не модель**: её считает калибровочный модуль по вертикальной
-масштабной линейке из приложения 1. Без линейки калькулятор отдаёт `null`.
+масштабной линейке из приложения 1. Маска нужна, чтобы эту площадь измерить;
+без линейки калькулятор отдаёт `null`.
 
 ## Файлы
 
@@ -31,21 +46,28 @@ RTX 5070 Ti. MacBook Air M1 для обучения не используетс�
 |---|---|
 | `SETUP_WINDOWS.md` | установка WSL2 + CUDA + venv, отказоустойчивость, частые сбои |
 | `run_all.ps1` | Windows: проверка драйвера/WSL, `.wslconfig`, клон, запуск `run_all.sh` — всё в одну команду |
-| `run_all.sh` | WSL: R0 → данные → smoke → R2 → R3 → R5 с логом в `ai/runs/logs/` |
+| `run_all.sh` | WSL: R0 → CarDD-полигоны → smoke → R2 damage-seg → R5 с логом в `ai/runs/logs/`; флаги `--fresh`, `--pack` |
+| `collect_artifacts.sh` | инвентаризация результатов прогона; `--pack` собирает модели и отчёты в tar для возврата на Mac |
 | `wslconfig.example` | `.wslconfig` хоста: 24 ГБ памяти WSL, иначе лимит 16 ГБ при 32 ГБ RAM |
 | `requirements.txt` | зависимости, cu128-индекс прописан в файле |
 | `verify_env.py` | R0: CUDA/архитектура sm_120, VRAM, RAM, диск, smoke-forward → `ai/runs/env.json` |
-| `data/download.py` | CarDD с Hugging Face, carparts-seg с GitHub, severity с Roboflow |
-| `data/coco_to_yolo.py` | CarDD (FiftyOne-экспорт) → YOLO-датасет + `report.json` со счётчиками |
+| `common.py` | пути, `load_config`, `resolve_weights`, константы датасетов |
+| `yolo_run.py` | один вход для train/smoke/export, `task=segment` для сегментации |
+| `data/download.py` | CarDD с Hugging Face, carparts-seg с GitHub, severity с Roboflow или `--from` (zip/директория вручную) |
+| `data/coco_to_yolo.py` | CarDD (FiftyOne-экспорт) → YOLO: `--seg` даёт полигоны в `ai/data/cardd-seg/`, без флага — боксы |
 | `data/crops_from_yolo.py` | severity-экспорт → кропы по категориям сложности |
 | `configs/damage.yaml`, `configs/parts.yaml` | словари классов |
 | `configs/severity.yaml` | карта «класс датасета → категория сложности» (provisional) |
-| `train_damage.py`, `train_parts.py` | YOLO11-m / YOLO11-m-seg через `yolo_run.py` |
-| `train_severity.py` | frozen backbone, обучается только head |
-| `eval.py` | метрики по классам + confusion matrix → `ai/runs/<task>-metrics.json` |
-| `export_onnx.py` | экспорт в ONNX + контрольный прогон на ONNX Runtime |
+| `train_damage.py` | YOLO11-m-seg (`--seg`) через `yolo_run.py` |
+| `train_parts.py` | переналадка part-детектора (вне рутины) |
+| `train_severity.py` | frozen backbone, обучается только head; требует `--confirm-provisional-map` |
+| `eval.py` | метрики по классам + confusion matrix с подписями → `ai/runs/<task>-metrics.json` |
+| `export_onnx.py` | экспорт в ONNX + обязательный sidecar `*-onnx.json` (формы, dtype, `nms_in_graph`, `sigmoid_in_graph`) + контрольный прогон на ONNX Runtime |
 | `manifest.py` | `MODEL_CARD.md`: хеши весов и датасетов, гиперпараметры, метрики |
-| `RESULT.md` | отчёт, который бокс возвращает обратно |
+
+Отчёт-файла в пакете нет (`RESULT.md` удалён): цифры живут в `ai/runs/*.json`,
+`ai/runs/*/results.csv`, `ai/runs/*/args.yaml` и `ai/runs/env.json`. Модель,
+которая пересказывает эти цифры текстом, уже успела трижды им противоречить.
 
 `ai/data/`, `ai/runs/`, `ai/weights/`, `ai/exports/` в git не коммитятся: CarDD
 research-only, carparts-seg и Ultralytics AGPL-3.0, веса — артефакты прогона.
@@ -54,12 +76,12 @@ research-only, carparts-seg и Ultralytics AGPL-3.0, веса — артефак
 
 ```
 R0  verify_env.py                      → выход 0, иначе окружение чинить
-R1  train_*  --smoke                   → 1 эпоха: пик VRAM и сек/эпоха
-R2  train_damage.py                    → CarDD, mAP по каждому из 6 классов
-R3  train_parts.py                     → carparts-seg, сегментация 23 классов
-R4  data/download.py --dataset severity + data/crops_from_yolo.py → кропы по категориям
-    train_severity.py                  → только при наличии датасета и подтверждённой карты меток
-R5  eval.py (--task damage/parts/severity) + export_onnx.py + manifest.py → метрики, ONNX, MODEL_CARD.md
+R1  train_damage.py --smoke            → 1 эпоха: пик VRAM и сек/эпоха
+R2  train_damage.py                    → CarDD-полигоны, mAP по каждому из 6 классов + masks
+R5  eval.py --task damage-seg          → метрики по классам + confusion matrix
+    export_onnx.py --name damage-seg   → ONNX + sidecar с формами и флагами постобработки
+    manifest.py                        → MODEL_CARD.md
+    collect_artifacts.sh --pack        → tar с моделями и отчётами на диск Windows
 ```
 
 Порядок целиком выполняет `run_all.sh` — руками эти команды можно гонять только
@@ -70,13 +92,16 @@ R5  eval.py (--task damage/parts/severity) + export_onnx.py + manifest.py → м
 
 - **Smoke перед каждым полным прогоном.** Пик VRAM больше ~14 GiB при 16 GiB GPU → снижать `imgsz`/`batch`, а не терпеть swap.
 - **Данные вне git**, в ext4 (`ai/data/` внутри домашнего каталога WSL), HF-кеш тоже там.
-- **`cache=False`** в Ultralytics: кеш 2 816 фото высокого разрешения съедает память целиком; `workers` 4–6.
+- **`cache=False`** в Ultralytics: кеш фото высокого разрешения съедает память целиком; `workers` 4–6.
 - **Метрики по классам, не «в среднем».** Приемка — «метрики измерены по каждому классу»: фиксированных планок нет, потому что метрики статей (AP ≈ 57; scratch 24–33; crack 10–16) относятся к чужому домену.
+- **Контракт постобработки рядом с ONNX.** Сигмоид в графе есть не у всех моделей (у damage был, у part — нет), NMS в графа нет ни у одной: экспорт записывает это в sidecar, иначе пороги confidence поплывут незаметно.
 - **Модель не выдумывает числа.** Класс без maps в `configs/severity.yaml` — остановка со списком; позиция без детали после связки IoU → `unresolved` и `null` в калькуляторе.
 - **Severity зависит от методики.** Её метки — категории сложности приложения 3, поэтому R4 осмыслен после справочника 755-П; без него прогон требует явного `--confirm-provisional-map`.
 
 ## Что известно о пределах
 
 - CarDD/carparts-seg — не российские фото клиентов: доменный сдвиг большой, продакшен-метрики до eval-набора из реальных обращений не заявляем.
+- Трещина — самый тонкий класс: в боксах она дала AP@50-95 = 0.19, в маске она ещё тоньше. Поэтому калибровочный модуль по линейке важнее точности детектора, а узловые снимки нужно делать под тем же углом, что и обзорный.
+- Ни один кадр ни в CarDD, ни в carparts-seg не размечен и повреждениями, и деталями: у этапа [3] (связка по IoU) нет измеряемой метрики, пока не соберём ~150 наших фото с двойной разметкой.
 - CarDD — research-only; carparts-seg и Ultralytics — AGPL-3.0. Для закрытого коммерческого продукта это отдельный юридический вопрос (собственные данные / изоляция инференса в ONNX / покупка данных).
 - Итоговую сумму считает детерминированный калькулятор по справочнику 755-П и справочным ценам, не модель.

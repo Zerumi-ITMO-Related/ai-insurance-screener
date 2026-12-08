@@ -5,10 +5,14 @@
 модель для связки damage×part. Метрики статей получены на чужом домене — на
 российских фото они будут ниже, поэтому приемка «метрики измерены», а не число.
 
-Запуск:
-  python ai/train/eval.py --task damage   --weights ai/runs/damage/weights/best.pt
-  python ai/train/eval.py --task parts    --weights ai/runs/parts/weights/best.pt
-  python ai/train/eval.py --task severity --weights ai/weights/severity.pt
+Графики пишутся в `ai/runs/<task>-eval/` (project=RUNS_DIR): без этого
+Ultralytics создаёт `runs/detect/val-2` в корне репозитория, и эти ~14 МБ PNG
+однажды уже попали в git.
+
+Запуск (вес по умолчанию — ai/weights/<task>.pt):
+  python ai/train/eval.py --task damage-seg   # ai/weights/damage-seg.pt
+  python ai/train/eval.py --task parts
+  python ai/train/eval.py --task severity
 """
 
 from __future__ import annotations
@@ -19,9 +23,14 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from common import CARDD_YOLO_DIR, CARPARTS_DIR, RUNS_DIR, SEVERITY_DIR, die, dump_json
+from common import CARDD_SEG_DIR, CARPARTS_DIR, RUNS_DIR, SEVERITY_DIR, WEIGHTS_DIR, die, dump_json  # noqa: E402
 
 DOMAIN_NOTE = "метрики на чужом домене (CarDD/carparts-seg); eval на российских фото клиентов ещё не собран"
+DEFAULT_WEIGHTS = {
+  "damage-seg": WEIGHTS_DIR / "damage-seg.pt",
+  "parts": WEIGHTS_DIR / "parts.pt",
+  "severity": WEIGHTS_DIR / "severity.pt",
+}
 
 
 def evaluate_yolo(task: str, weights: Path, data: Path, imgsz: int, device: str) -> dict:
@@ -31,44 +40,69 @@ def evaluate_yolo(task: str, weights: Path, data: Path, imgsz: int, device: str)
     die("Нужен ultralytics: pip install -r ai/train/requirements.txt")
 
   model = YOLO(str(weights))
-  results = model.val(data=str(data), imgsz=imgsz, device=device, plots=True, verbose=False)
-  metric_group = getattr(results, "segment", None) or getattr(results, "box", None)
-  if metric_group is None:
+  results = model.val(data=str(data), imgsz=imgsz, device=device, plots=True, project=RUNS_DIR, name=f"{task}-eval", verbose=False)
+  names = results.names if isinstance(results.names, dict) else dict(enumerate(results.names))
+  box_group = getattr(results, "box", None)
+  mask_group = getattr(results, "segment", None)
+  # Для сегментационной модели Ultralytics отдаёт две группы метрик: бокс и маска.
+  # Приемка читается по боксу (где повреждение), а маска — отдельной строкой:
+  # именно она даёт площадь, то есть нормо-часы.
+  main_group = box_group if box_group is not None else mask_group
+  if main_group is None:
     die(f"Ultralytics не вернул метрик для {task}")
 
-  names = results.names if isinstance(results.names, dict) else dict(enumerate(results.names))
-  ap50_per_class = getattr(metric_group, "ap50", [])
-  ap_per_class = getattr(metric_group, "ap", [])
-  per_class = []
-  for index, name in sorted(names.items()):
-    ap50 = ap50_per_class[index] if index < len(ap50_per_class) else None
-    ap = ap_per_class[index] if index < len(ap_per_class) else None
-    per_class.append(
-      {
-        "class": name,
-        "ap50": round(float(ap50), 4) if ap50 is not None and ap50 == ap50 else None,
-        "ap": round(float(ap), 4) if ap is not None and ap == ap else None,
-      }
-    )
+  def per_class_of(group) -> list[dict]:
+    ap50_per_class = getattr(group, "ap50", [])
+    ap_per_class = getattr(group, "ap", [])
+    rows = []
+    for index, name in sorted(names.items()):
+      ap50 = ap50_per_class[index] if index < len(ap50_per_class) else None
+      ap = ap_per_class[index] if index < len(ap_per_class) else None
+      rows.append(
+        {
+          "class": name,
+          "ap50": round(float(ap50), 4) if ap50 is not None and ap50 == ap50 else None,
+          "ap": round(float(ap), 4) if ap is not None and ap == ap else None,
+        }
+      )
+    return sorted(rows, key=lambda item: item["class"])
+
+  def group_summary(group) -> dict | None:
+    if group is None:
+      return None
+    return {
+      "precision": round(float(group.mp), 4),
+      "recall": round(float(group.mr), 4),
+      "mAP50": round(float(group.map50), 4),
+      "mAP50-95": round(float(group.map), 4),
+    }
 
   confusion = getattr(results, "confusion_matrix", None)
   matrix = getattr(confusion, "matrix", None)
+  confusion_labels = getattr(confusion, "labels", None) if confusion is not None else None
+  if confusion_labels is None and matrix is not None:
+    # Без подписей матрица нечитаема: в прошлом прогоне она ушла в JSON без них.
+    confusion_labels = list(names.values()) + ["background"]
   summary = {
     "task": task,
     "weights": str(weights),
     "data": str(data),
     "imgsz": imgsz,
-    "precision": round(float(metric_group.mp), 4),
-    "recall": round(float(metric_group.mr), 4),
-    "mAP50": round(float(metric_group.map50), 4),
-    "mAP50-95": round(float(metric_group.map), 4),
-    "per_class": sorted(per_class, key=lambda item: item["class"]),
-    "confusion_labels": getattr(confusion, "labels", None),
+    "precision": round(float(main_group.mp), 4),
+    "recall": round(float(main_group.mr), 4),
+    "mAP50": round(float(main_group.map50), 4),
+    "mAP50-95": round(float(main_group.map), 4),
+    "per_class": per_class_of(main_group),
+    "mask": group_summary(mask_group),
+    "per_class_mask": per_class_of(mask_group) if mask_group is not None else None,
+    "confusion_labels": confusion_labels,
     "confusion_matrix": matrix.tolist() if matrix is not None and hasattr(matrix, "tolist") else matrix,
-    "save_dir": str(getattr(results, "save_dir", "")),
+    "plots": str(getattr(results, "save_dir", "")),
     "note": DOMAIN_NOTE,
   }
   print(f"{task}: mAP50 {summary['mAP50']}, mAP50-95 {summary['mAP50-95']}, P {summary['precision']}, R {summary['recall']}")
+  if summary["mask"]:
+    print(f"маска: mAP50 {summary['mask']['mAP50']}, mAP50-95 {summary['mask']['mAP50-95']}")
   print("По классам (AP@50 / AP):")
   for item in summary["per_class"]:
     print(f"  {item['class']:<16} {item['ap50']} / {item['ap']}")
@@ -143,8 +177,8 @@ def evaluate_severity(weights: Path, data: Path, device: str, batch: int, worker
 
 def main() -> int:
   parser = argparse.ArgumentParser(description="Оценка модели: метрики по классам + confusion matrix")
-  parser.add_argument("--task", choices=["damage", "parts", "severity"], required=True)
-  parser.add_argument("--weights", required=True)
+  parser.add_argument("--task", choices=["damage-seg", "parts", "severity"], required=True)
+  parser.add_argument("--weights", help=f"веса модели (по умолчанию {DEFAULT_WEIGHTS['damage-seg']} и т.д. из ai/weights/)")
   parser.add_argument("--data", help="yaml датасета (yolo) или каталог ImageFolder (severity)")
   parser.add_argument("--imgsz", type=int, default=1024)
   parser.add_argument("--batch", type=int, default=128)
@@ -152,11 +186,11 @@ def main() -> int:
   parser.add_argument("--device", default="0")
   args = parser.parse_args()
 
-  weights = Path(args.weights)
+  weights = Path(args.weights or DEFAULT_WEIGHTS[args.task])
   if args.task == "severity":
     summary = evaluate_severity(weights, Path(args.data or SEVERITY_DIR), args.device if args.device != "0" else "cuda", args.batch, args.workers)
   else:
-    default_data = CARDD_YOLO_DIR / "dataset.yaml" if args.task == "damage" else CARPARTS_DIR / "dataset.yaml"
+    default_data = CARDD_SEG_DIR / "dataset.yaml" if args.task == "damage-seg" else CARPARTS_DIR / "dataset.yaml"
     data = Path(args.data or default_data)
     if not data.exists():
       die(f"Нет {data} — скачай датасет (ai/train/data/download.py) и конвертируй его")

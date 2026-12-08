@@ -75,7 +75,8 @@ python ai/train/verify_env.py
 
 Он отвечает на три вопроса: CUDA есть и сборка torch собрана под `sm_120`; сколько
 VRAM/RAM/диска реально доступно; проходит ли forward YOLO11-m и сколько весит.
-Выход 0 = можно обучать. Все цифры из `ai/runs/env.json` переноси в `RESULT.md`.
+Выход 0 = можно обучать. Цифры остаются в `ai/runs/env.json` — никуда их
+переносить не нужно, отчёт-файла в пакете нет.
 
 Частые отказы:
 
@@ -90,13 +91,16 @@ VRAM/RAM/диска реально доступно; проходит ли forwa
 ## 5. Данные (в git не коммитятся)
 
 ```bash
-python ai/train/data/download.py --dataset cardd      # ~2 816 фото CarDD + samples.json
-python ai/train/data/coco_to_yolo.py                 # YOLO-разметка + dataset.yaml + report.json
-python ai/train/data/download.py --dataset parts     # carparts-seg, 23 класса деталей
+python ai/train/data/download.py --dataset cardd       # ~2 816 фото CarDD + samples.json
+python ai/train/data/coco_to_yolo.py --seg             # полигоны → ai/data/cardd-seg/ + report.json
+python ai/train/data/download.py --dataset parts       # carparts-seg, 23 класса деталей (вне рутины)
 ```
 
-`coco_to_yolo.py` печатает счётчики по классам и список пропущенного — если
-«классы вне словаря» непустые, это сигнал, что датасет изменился, а не «мелочь».
+`coco_to_yolo.py --seg` конвертирует **полигоны**, а не боксы: без масок у
+damage-детектора нет площади, а значит нет и нормо-часов. Экземпляры с меньше
+чем 3 точками или выходящие за границы кадра не молча выбрасываются, а попадают
+в `report.json` со счётчиком; если «классы вне словаря» непустые — это сигнал,
+что датасет изменился, а не «мелочь».
 
 Собственные фото клиентов не загружай: пока нет eval-набора из реальных
 обращений и согласия, метрики на них не измеряют.
@@ -107,43 +111,55 @@ Severity-датасет — отдельный шаг и он опционале
 
 ## 6. Прогоны: R1 → R5
 
+Рутина сейчас — damage-детектор **с масками**: `train_damage.py` уже сегментационный
+(YOLO11-m-seg), отдельного флага нет; он отвергает боксовый датасет явно, поэтому
+конвертер обязательно запускать с `--seg`. Part-детектор уже обучен и выгружен,
+severity не запускается (нет справочника методики): они вне рутины, команды ниже
+оставлены для переналадки.
+
 Каждый прогон начинается со smoke в 1 эпоху: замер пика VRAM и сек/эпоха. Если пик
 выше ~14 GiB при 16 GiB GPU — снижай `imgsz` (1024 → 768) или `batch`, а не терпи swap.
 
 ```bash
 # R1 — smoke: 1 эпоха @ imgsz=640, замер памяти и скорости
 python ai/train/train_damage.py --smoke
-python ai/train/train_parts.py --smoke
 
-# R2 — damage detector, CarDD, 6 классов
-python ai/train/train_damage.py --name damage            # resume после обрыва: --resume
-
-# R3 — part detector, carparts-seg, 23 класса (сегментация)
-python ai/train/train_parts.py --name parts
-
-# R4 — severity (только если датасет есть и карта меток подтверждена)
-python ai/train/data/download.py --dataset severity
-python ai/train/data/crops_from_yolo.py
-python ai/train/train_severity.py --smoke --confirm-provisional-map
-python ai/train/train_severity.py --confirm-provisional-map --name severity
+# R2 — damage detector с масками, CarDD-полигоны, 6 классов
+python ai/train/train_damage.py                       # resume после обрыва: --resume
 
 # R5 — метрики по классам + confusion matrix, затем ONNX и карточка модели
-python ai/train/eval.py --task damage   --weights ai/runs/damage/weights/best.pt
-python ai/train/eval.py --task parts    --weights ai/runs/parts/weights/best.pt
-python ai/train/eval.py --task severity --weights ai/weights/severity.pt
-python ai/train/export_onnx.py --weights ai/runs/damage/weights/best.pt --name damage
-python ai/train/export_onnx.py --weights ai/runs/parts/weights/best.pt --name parts
+python ai/train/eval.py --task damage-seg --weights ai/runs/damage-seg/weights/best.pt
+python ai/train/export_onnx.py --weights ai/runs/damage-seg/weights/best.pt --name damage-seg
 python ai/train/manifest.py
 ```
 
 Прогон переживает обрыв: `--resume` продолжает последний прогон того же `--name`.
 
+Переналадка part-детектора (вне рутины): `train_parts.py --smoke`, затем
+`train_parts.py --name parts`, `eval.py --task parts`, `export_onnx.py --name parts`.
+
+Severity (вне рутины, требует решение человека):
+
+```bash
+python ai/train/data/download.py --dataset severity    # Roboflow API, если ключ есть
+python ai/train/data/download.py --dataset severity --from <путь к zip/директории>   # без ключа
+python ai/train/data/crops_from_yolo.py --src <путь к экспорту>
+python ai/train/train_severity.py --smoke --confirm-provisional-map
+python ai/train/train_severity.py --confirm-provisional-map --name severity
+python ai/train/eval.py --task severity --weights ai/weights/severity.pt
+python ai/train/export_onnx.py --weights ai/weights/severity.pt --name severity
+```
+
 ## 7. Что вернуть с бокса
 
-- заполненный `ai/train/RESULT.md`;
-- `ai/runs/env.json`, `ai/runs/*-metrics.json`, `ai/runs/*/train_summary.json`, `ai/runs/*/results.csv`;
-- `ai/runs/MODEL_CARD.md`;
-- пути к `best.pt` и `ai/exports/*.onnx` с их sha256 (файлы в git не кладутся).
+Одно действие: `bash ai/train/collect_artifacts.sh --pack` — он показывает
+инвентарь и кладёт архив в `~/` и в `C:\Users\Public\`. В архив идут модели
+(`ai/exports/*.onnx` с sidecar-JSON, `ai/weights/*.pt`), сводные отчёты
+(`env.json`, `*-metrics.json`, `*/results.csv`, `*/args.yaml`, `MODEL_CARD.md`),
+логи и `report.json` конвертеров. `last.pt` и дубли `best.onnx` не собираются.
+
+Отчёт-файла (`RESULT.md`) в пакете нет: сводный текст уже успел трижды
+противоречить артефактам, поэтому цифры читаются из JSON и CSV напрямую.
 
 Метрики читаются по классам, а не «в среднем»: приемка — «метрики измерены по
 каждому классу». Значения из статей (AP ≈ 57, scratch 24–33, crack 10–16) — чужой
