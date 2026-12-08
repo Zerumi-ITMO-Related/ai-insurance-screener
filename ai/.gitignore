@@ -22,6 +22,8 @@ __pycache__/
 /runs/*/weights/
 /runs/*/plots/
 /runs/logs/
+/runs/*-smoke/
+/runs/*/args.yaml
 /runs/**/*.pt
 /runs/**/*.png
 /runs/**/*.jpg
