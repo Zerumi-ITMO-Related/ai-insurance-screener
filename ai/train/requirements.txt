@@ -17,6 +17,9 @@ huggingface_hub>=0.26
 pyyaml>=6.0
 numpy>=1.26
 pillow>=10
+# контур маски (cv2.findContours) напрямую: Ultralytics тянет OpenCV транзитивно,
+# но полагаться на это нельзя — --seg падёт без явной строки.
+opencv-python-headless>=4.10
 scikit-learn>=1.5
 tqdm>=4.66
 
