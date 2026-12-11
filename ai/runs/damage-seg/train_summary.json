@@ -1,0 +1,27 @@
+{
+  "batch": 8,
+  "data": "/home/zerumi/ai-insurance-screener/ai/data/cardd-seg/dataset.yaml",
+  "epoch_seconds": 48.3,
+  "epochs": 100,
+  "freeze": 0,
+  "imgsz": 1024,
+  "metrics": {
+    "fitness": 1.1018,
+    "metrics/mAP50(B)": 0.7251,
+    "metrics/mAP50(M)": 0.7182,
+    "metrics/mAP50-95(B)": 0.5634,
+    "metrics/mAP50-95(M)": 0.5384,
+    "metrics/precision(B)": 0.7387,
+    "metrics/precision(M)": 0.744,
+    "metrics/recall(B)": 0.7204,
+    "metrics/recall(M)": 0.7178
+  },
+  "model": "yolo11m-seg.pt",
+  "peak_vram_gib": 11.35,
+  "preset": "damage",
+  "save_dir": "/home/zerumi/ai-insurance-screener/ai/runs/damage-seg",
+  "seed": 20261207,
+  "smoke": false,
+  "wall_seconds": 4994.1,
+  "workers": 6
+}

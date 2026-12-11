@@ -1,0 +1,120 @@
+{
+  "confusion_labels": [
+    "dent",
+    "scratch",
+    "crack",
+    "glass shatter",
+    "lamp broken",
+    "tire flat",
+    "background"
+  ],
+  "confusion_matrix": [
+    [
+      271.0,
+      20.0,
+      2.0,
+      0.0,
+      0.0,
+      0.0,
+      3655.0
+    ],
+    [
+      24.0,
+      425.0,
+      5.0,
+      0.0,
+      0.0,
+      0.0,
+      4433.0
+    ],
+    [
+      1.0,
+      8.0,
+      89.0,
+      0.0,
+      0.0,
+      0.0,
+      1490.0
+    ],
+    [
+      0.0,
+      0.0,
+      0.0,
+      98.0,
+      0.0,
+      0.0,
+      1473.0
+    ],
+    [
+      1.0,
+      0.0,
+      0.0,
+      0.0,
+      90.0,
+      0.0,
+      315.0
+    ],
+    [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      48.0,
+      50.0
+    ],
+    [
+      47.0,
+      80.0,
+      42.0,
+      0.0,
+      3.0,
+      0.0,
+      0.0
+    ]
+  ],
+  "data": "/home/zerumi/ai-insurance-screener/ai/data/cardd-seg/dataset.yaml",
+  "imgsz": 1024,
+  "mAP50": 0.7257,
+  "mAP50-95": 0.5643,
+  "mask": null,
+  "note": "метрики на чужом домене (CarDD/carparts-seg); eval на российских фото клиентов ещё не собран",
+  "per_class": [
+    {
+      "ap": 0.1835,
+      "ap50": 0.3705,
+      "class": "crack"
+    },
+    {
+      "ap": 0.3279,
+      "ap50": 0.5746,
+      "class": "dent"
+    },
+    {
+      "ap": 0.8547,
+      "ap50": 0.9901,
+      "class": "glass shatter"
+    },
+    {
+      "ap": 0.7323,
+      "ap50": 0.8799,
+      "class": "lamp broken"
+    },
+    {
+      "ap": 0.3324,
+      "ap50": 0.5508,
+      "class": "scratch"
+    },
+    {
+      "ap": 0.9549,
+      "ap50": 0.9885,
+      "class": "tire flat"
+    }
+  ],
+  "per_class_mask": null,
+  "plots": "/home/zerumi/ai-insurance-screener/ai/runs/damage-seg-eval",
+  "precision": 0.7377,
+  "recall": 0.7206,
+  "task": "damage-seg",
+  "weights": "ai/runs/damage-seg/weights/best.pt"
+}
