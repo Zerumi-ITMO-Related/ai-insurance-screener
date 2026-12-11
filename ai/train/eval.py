@@ -9,8 +9,16 @@
 Ultralytics создаёт `runs/detect/val-2` в корне репозитория, и эти ~14 МБ PNG
 однажды уже попали в git.
 
+У сегментационной модели две группы метрик: бокс в `results.box`, маски в
+`results.seg` (не `segment` — из-за этого имени маски в сайдкаре были записаны
+null, хотя прогон их считал). Confusion matrix Ultralytics: строки —
+предсказанный класс, столбцы — класс разметки, последняя строка — пропущенные
+разметки (FN), последний столбец — предсказания без разметки (FP). На пороге mAP
+(0.001) FP-столбец наполняется мусором, поэтому матрица пересчитывается на
+`--matrix-conf` отдельным прогоном.
+
 Запуск (вес по умолчанию — ai/weights/<task>.pt):
-  python ai/train/eval.py --task damage-seg   # ai/weights/damage-seg.pt
+  python ai/train/eval.py --task damage-seg --weights ai/runs/damage-seg/weights/best.pt
   python ai/train/eval.py --task parts
   python ai/train/eval.py --task severity
 """
@@ -33,23 +41,30 @@ DEFAULT_WEIGHTS = {
 }
 
 
-def evaluate_yolo(task: str, weights: Path, data: Path, imgsz: int, device: str) -> dict:
+def evaluate_yolo(task: str, weights: Path, data: Path, imgsz: int, device: str, conf: float, matrix_conf: float) -> dict:
   try:
     from ultralytics import YOLO
   except ImportError:
     die("Нужен ultralytics: pip install -r ai/train/requirements.txt")
 
   model = YOLO(str(weights))
-  results = model.val(data=str(data), imgsz=imgsz, device=device, plots=True, project=RUNS_DIR, name=f"{task}-eval", verbose=False)
+  results = model.val(
+    data=str(data), imgsz=imgsz, device=device, conf=conf, plots=True, project=RUNS_DIR, name=f"{task}-eval", verbose=False
+  )
   names = results.names if isinstance(results.names, dict) else dict(enumerate(results.names))
   box_group = getattr(results, "box", None)
-  mask_group = getattr(results, "segment", None)
-  # Для сегментационной модели Ultralytics отдаёт две группы метрик: бокс и маска.
-  # Приемка читается по боксу (где повреждение), а маска — отдельной строкой:
-  # именно она даёт площадь, то есть нормо-часы.
+  # Метрики масок лежат в атрибуте `seg` (`SegmentMetrics`), не `segment`: в прошлом
+  # прогоне отчитались null именно из-за имени. Если имени нет — печатаем то, что
+  # Ultralytics реально вернул, а не молча пишем null.
+  mask_group = getattr(results, "seg", None)
   main_group = box_group if box_group is not None else mask_group
   if main_group is None:
-    die(f"Ultralytics не вернул метрик для {task}")
+    die(f"Ultralytics не вернул метрик для {task}: attributes={sorted(vars(results))}")
+  if mask_group is None and getattr(model, "task", "") == "segment":
+    print(
+      f"! сегментационная модель, но группы метрик масок нет: attributes={sorted(vars(results))} "
+      "— проверь имя атрибута в ultralytics/utils/metrics.py"
+    )
 
   def per_class_of(group) -> list[dict]:
     ap50_per_class = getattr(group, "ap50", [])
@@ -83,11 +98,33 @@ def evaluate_yolo(task: str, weights: Path, data: Path, imgsz: int, device: str)
   if confusion_labels is None and matrix is not None:
     # Без подписей матрица нечитаема: в прошлом прогоне она ушла в JSON без них.
     confusion_labels = list(names.values()) + ["background"]
+  # Матрица на пороге mAP (0.001) заполняется мусором: в прошлом прогоне FP-столбец
+  # дал 11416 против 1256 разметок, и точность по нему — 8%. Пересчитываем её на
+  # пороге обнаружения отдельным прогоном (mAP от этого не меняется).
+  matrix_conf = max(conf, matrix_conf)
+  if matrix_conf > conf:
+    matrix_results = model.val(
+      data=str(data),
+      imgsz=imgsz,
+      device=device,
+      conf=matrix_conf,
+      plots=False,
+      project=RUNS_DIR,
+      name=f"{task}-eval-matrix",
+      verbose=False,
+    )
+    second = getattr(matrix_results, "confusion_matrix", None)
+    if getattr(second, "matrix", None) is not None:
+      confusion = second
+      matrix = second.matrix
+      confusion_labels = getattr(second, "labels", None) or (list(names.values()) + ["background"])
   summary = {
     "task": task,
     "weights": str(weights),
     "data": str(data),
     "imgsz": imgsz,
+    "conf": conf,
+    "confusion_conf": matrix_conf,
     "precision": round(float(main_group.mp), 4),
     "recall": round(float(main_group.mr), 4),
     "mAP50": round(float(main_group.map50), 4),
@@ -103,9 +140,10 @@ def evaluate_yolo(task: str, weights: Path, data: Path, imgsz: int, device: str)
   print(f"{task}: mAP50 {summary['mAP50']}, mAP50-95 {summary['mAP50-95']}, P {summary['precision']}, R {summary['recall']}")
   if summary["mask"]:
     print(f"маска: mAP50 {summary['mask']['mAP50']}, mAP50-95 {summary['mask']['mAP50-95']}")
-  print("По классам (AP@50 / AP):")
+  mask_by_class = {item["class"]: item for item in (summary["per_class_mask"] or [])}
+  print(f"По классам (AP@50 бокс / AP бокс / AP@50 маска при conf={conf}):")
   for item in summary["per_class"]:
-    print(f"  {item['class']:<16} {item['ap50']} / {item['ap']}")
+    print(f"  {item['class']:<16} {item['ap50']} / {item['ap']} / {mask_by_class.get(item['class'], {}).get('ap50')}")
   weak = [item["class"] for item in summary["per_class"] if (item["ap50"] or 0) < 0.30]
   if weak:
     print(f"! Классы с AP@50 < 0.30: {weak} — для них позиция уйдёт как unresolved/null, а не угадана")
@@ -181,6 +219,13 @@ def main() -> int:
   parser.add_argument("--weights", help=f"веса модели (по умолчанию {DEFAULT_WEIGHTS['damage-seg']} и т.д. из ai/weights/)")
   parser.add_argument("--data", help="yaml датасета (yolo) или каталог ImageFolder (severity)")
   parser.add_argument("--imgsz", type=int, default=1024)
+  parser.add_argument("--conf", type=float, default=0.001, help="порог для mAP (0.001 — на нём строится кривая точность/полнота)")
+  parser.add_argument(
+    "--matrix-conf",
+    type=float,
+    default=0.25,
+    help="порог confusion matrix; если выше --conf, матрица пересчитывается отдельным прогоном",
+  )
   parser.add_argument("--batch", type=int, default=128)
   parser.add_argument("--workers", type=int, default=4)
   parser.add_argument("--device", default="0")
@@ -195,7 +240,7 @@ def main() -> int:
     if not data.exists():
       die(f"Нет {data} — скачай датасет (ai/train/data/download.py) и конвертируй его")
     if weights.exists():
-      summary = evaluate_yolo(args.task, weights, data, args.imgsz, args.device)
+      summary = evaluate_yolo(args.task, weights, data, args.imgsz, args.device, args.conf, args.matrix_conf)
     else:
       summary = {
         "task": args.task,

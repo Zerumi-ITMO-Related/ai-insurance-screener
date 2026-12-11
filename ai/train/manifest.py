@@ -87,7 +87,12 @@ def models_section() -> list[str]:
   for summary_path in sorted(RUNS_DIR.glob("*/train_summary.json")):
     summary = read_json(summary_path) or {}
     sections.append(f"### Прогон `{summary_path.parent.name}`")
-    rows = [(key, str(value)) for key, value in sorted(summary.items()) if key not in {"metrics"}]
+    rows = [(key, str(value)) for key, value in sorted(summary.items()) if key != "metrics"]
+    # Метрики из train_summary.json обязательны в карточке: у сегментационной
+    # модели они лежат отдельными ключами `metrics/mAP50(M)`, и без них карточка
+    # показывает только боксы — то есть недооценивает модель, чья площадь даёт
+    # нормо-часы.
+    rows += [(key, str(value)) for key, value in sorted((summary.get("metrics") or {}).items())]
     sections.append(table(rows))
     sections.append("")
   return sections

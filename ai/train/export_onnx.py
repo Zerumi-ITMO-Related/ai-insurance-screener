@@ -82,7 +82,7 @@ def main() -> int:
   parser.add_argument("--weights", help=f"веса (по умолчанию {', '.join(f'{k}: {v}' for k, v in DEFAULT_WEIGHTS.items())})")
   parser.add_argument("--name", required=True, help="имя артефакта: damage-seg / parts / severity")
   parser.add_argument("--imgsz", type=int, default=1024)
-  parser.add_argument("--half", action="store_true", help="fp16 (требуется GPU с поддержкой)")
+  parser.add_argument("--half", action="store_true", help="fp16 (через quantize=16; требуется GPU с поддержкой)")
   parser.add_argument("--dynamic", action="store_true", help="динамические размеры входа")
   parser.add_argument(
     "--nms",
@@ -102,7 +102,12 @@ def main() -> int:
     die("Нужен ultralytics: pip install -r ai/train/requirements.txt")
 
   model = YOLO(str(weights))
-  export_options = {"imgsz": args.imgsz, "half": args.half, "dynamic": args.dynamic, "simplify": True}
+  export_options: dict = {"imgsz": args.imgsz, "dynamic": args.dynamic, "simplify": True}
+  if args.half:
+    # fp16 только когда он реально запрошен: всегда передаваемый `half` печатал
+    # warning в каждом прогоне, а Ultralytics 8.4 помечает его как deprecated —
+    # тот же режим задаётся через quantize=16.
+    export_options["quantize"] = 16
   if args.nms:
     try:
       exported = Path(model.export(format="onnx", nms=True, **export_options))
@@ -118,7 +123,9 @@ def main() -> int:
   target = ensure_dir(EXPORTS_DIR) / f"{args.name}.onnx"
   shutil.copy2(exported, target)
   if weights.parent != WEIGHTS_DIR:
-    shutil.copy2(weights, WEIGHTS_DIR / f"{args.name}.pt")
+    # ai/weights/ в git не попадает, поэтому на свежем клоне бокса каталога нет:
+    # в прошлом прогоне экспорт упал здесь с FileNotFoundError уже после экспорта.
+    shutil.copy2(weights, ensure_dir(WEIGHTS_DIR) / f"{args.name}.pt")
 
   report: dict = {
     "name": args.name,

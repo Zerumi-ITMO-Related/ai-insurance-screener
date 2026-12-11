@@ -11,7 +11,7 @@
 # он вызывает этот файл, и с ним весь алгоритм действительно в одно действие.
 #
 # Флаги:
-#   --stages r0,data,r1,r2,r5  какие этапы выполнить (по умолчанию все)
+#   --stages r0,data,r1,r2,r5,r6  какие этапы выполнить (по умолчанию все)
 #   --imgsz N                  переопределить imgsz для полного прогона
 #   --epochs N                 переопределить число эпох
 #   --fresh                    удалить выходы прежнего прогона в ai/runs, кроме logs/
@@ -19,7 +19,9 @@
 #   --pack                     в конце собрать артефакты в tar для возврата на Mac
 #
 # Вне рутины здесь: carparts-seg (part-детектор уже обучен и выгружен — train_parts.py
-# остаётся на случай переналадки) и severity R4 (метки — категории сложности
+# остаётся на случай переналадки; его сайдкар parts-onnx.json без секции contract,
+# поэтому перед использованием в сервисе экспорт надо повторить с --name parts) и
+# severity R4 (метки — категории сложности
 # приложения 3 Положения 755-П, справочника методики ещё нет: train_severity.py,
 # запуск только с --confirm-provisional-map и только по решению человека).
 #
@@ -54,7 +56,7 @@ while [[ $# -gt 0 ]]; do
     --epochs) EPOCHS="$2"; shift 2 ;;
     --fresh) FRESH=1; shift ;;
     --pack) PACK=1; shift ;;
-    -h|--help) sed -n '2,26p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,29p' "$0"; exit 0 ;;
     *) echo "неизвестный флаг: $1 (сюда только флаги из --help)"; exit 2 ;;
   esac
 done
@@ -121,7 +123,7 @@ data = json.loads(summary.read_text(encoding="utf-8"))
 peak = float(data["peak_vram_gib"])
 print(f"damage-seg: пик VRAM {peak:.2f} GiB, сек/эпоха {data['epoch_seconds']}")
 if peak > 14:
-  print("  → полный прогон только с пониженным imgsz: bash ai/train/run_all.sh --stages r2,r5 --imgsz 768")
+  print("  → полный прогон только с пониженным imgsz: bash ai/train/run_all.sh --stages r2,r5,r6 --imgsz 768")
 PY
 }
 
@@ -145,7 +147,20 @@ stage_r5() {
   python "$TRAIN/manifest.py"
 }
 
-stages=(r0 data r1 r2 r5)
+stage_r6() {
+  say "R6 — мерка предсказанных масок против разметки (площадь и ложные маски)"
+  # Считается по ONNX, а не по весам: мерка обязана измерять именно тот путь,
+  # который пойдёт в сервис. Результат — ai/runs/damage-seg-pred-masks.json,
+  # из него берётся полоса ошибки площади для crack.
+  onnx="ai/exports/damage-seg.onnx"
+  if [[ ! -f "$onnx" ]]; then
+    echo "! Нет $onnx — экспорт R5 не выполнен; этап пропущен"
+    return 0
+  fi
+  python "$TRAIN/measure_pred_masks.py" --onnx "$onnx" --data ai/data/cardd-seg --split test
+}
+
+stages=(r0 data r1 r2 r5 r6)
 for stage in "${stages[@]}"; do
   if wants "$stage"; then
     "stage_$stage"
@@ -156,7 +171,8 @@ done
 
 say "Готово — артефакты"
 for artifact in "$RUNS"/env.json "$RUNS"/damage-seg-smoke/train_summary.json "$RUNS"/damage-seg/train_summary.json \
-  "$RUNS"/damage-seg-metrics.json "$RUNS"/MODEL_CARD.md ai/exports/damage-seg.onnx ai/exports/damage-seg-onnx.json \
+  "$RUNS"/damage-seg-metrics.json "$RUNS"/damage-seg-pred-masks.json "$RUNS"/MODEL_CARD.md \
+  ai/exports/damage-seg.onnx ai/exports/damage-seg-onnx.json \
   ai/weights/damage-seg.pt "$RUNS/damage-seg/weights/best.pt"; do
   if [[ -e "$artifact" ]]; then
     printf '  %s\n' "$artifact"
