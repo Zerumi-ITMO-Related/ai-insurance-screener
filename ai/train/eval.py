@@ -15,7 +15,9 @@ null, хотя прогон их считал). Confusion matrix Ultralytics: с
 предсказанный класс, столбцы — класс разметки, последняя строка — пропущенные
 разметки (FN), последний столбец — предсказания без разметки (FP). На пороге mAP
 (0.001) FP-столбец наполняется мусором, поэтому матрица пересчитывается на
-`--matrix-conf` отдельным прогоном.
+`--matrix-conf` отдельным прогоном — и этот прогон обязан идти с plots=True:
+без него Ultralytics не заполняет матрицу вовсе (нулевая матрица — не «ноль
+ошибок», а незаполненная).
 
 Запуск (вес по умолчанию — ai/weights/<task>.pt):
   python ai/train/eval.py --task damage-seg --weights ai/runs/damage-seg/weights/best.pt
@@ -28,6 +30,8 @@ from __future__ import annotations
 import argparse
 import sys
 from pathlib import Path
+
+import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -103,21 +107,29 @@ def evaluate_yolo(task: str, weights: Path, data: Path, imgsz: int, device: str,
   # пороге обнаружения отдельным прогоном (mAP от этого не меняется).
   matrix_conf = max(conf, matrix_conf)
   if matrix_conf > conf:
+    # plots=True обязателен: Ultralytics заполняет матрицу только под ним
+    # (engine/validator.py ставит confusion_matrix.enable = bool(args.plots and names),
+    # detect/val.py вызывает process_batch только если args.plots). С plots=False
+    # процесс no-op, и матрица пришла бы нулевой вместо реальной.
     matrix_results = model.val(
       data=str(data),
       imgsz=imgsz,
       device=device,
       conf=matrix_conf,
-      plots=False,
+      plots=True,
       project=RUNS_DIR,
       name=f"{task}-eval-matrix",
       verbose=False,
     )
     second = getattr(matrix_results, "confusion_matrix", None)
-    if getattr(second, "matrix", None) is not None:
+    second_matrix = getattr(second, "matrix", None)
+    if second_matrix is not None and float(np.sum(second_matrix)) > 0:
       confusion = second
-      matrix = second.matrix
+      matrix = second_matrix
       confusion_labels = getattr(second, "labels", None) or (list(names.values()) + ["background"])
+    else:
+      # Пустая матрица — не «ноль ошибок»: оставляем первую и говорим об этом.
+      print(f"! матрица при conf={matrix_conf} пустая — оставляю матрицу при conf={conf}")
   summary = {
     "task": task,
     "weights": str(weights),

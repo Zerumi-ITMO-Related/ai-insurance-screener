@@ -63,6 +63,8 @@ RTX 5070 Ti. MacBook Air M1 для обучения не используетс�
 | `train_severity.py` | frozen backbone, обучается только head; требует `--confirm-provisional-map` |
 | `eval.py` | метрики по классам + confusion matrix с подписями → `ai/runs/<task>-metrics.json` |
 | `export_onnx.py` | экспорт в ONNX + обязательный sidecar `*-onnx.json` (формы, dtype, `nms_in_graph`, `sigmoid_in_graph`) + контрольный прогон на ONNX Runtime |
+| `measure_pred_masks.py` | мерка предсказанных масок против разметки по ONNX (recall при conf порога, IoU маски, полоса площади pred/GT, ложные маски) → `ai/runs/<onnx>-pred-masks.json` |
+| `onnx_contract.py` | контракт ONNX из самого графа, без Ultralytics: для графа, пришедшего с бокса без секции `contract` (`--onnx`, `--names`, `--images`) |
 | `manifest.py` | `MODEL_CARD.md`: хеши весов и датасетов, гиперпараметры, метрики |
 
 Отчёт-файла в пакете нет (`RESULT.md` удалён): цифры живут в `ai/runs/*.json`,
@@ -81,6 +83,7 @@ R2  train_damage.py                    → CarDD-полигоны, mAP по ка
 R5  eval.py --task damage-seg          → метрики по классам + confusion matrix
     export_onnx.py --name damage-seg   → ONNX + sidecar с формами и флагами постобработки
     manifest.py                        → MODEL_CARD.md
+R6  measure_pred_masks.py              → recall/IoU/полоса площади и ложные маски на test-сплите
     collect_artifacts.sh --pack        → tar с моделями и отчётами на диск Windows
 ```
 

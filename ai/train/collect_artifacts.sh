@@ -53,16 +53,15 @@ show_section "Модели для инференса (главное)" \
   ai/exports/damage-seg.onnx ai/exports/damage-seg-onnx.json \
   ai/exports/parts.onnx ai/exports/parts-onnx.json \
   ai/exports/severity.onnx ai/exports/severity-onnx.json \
-  ai/exports/damage.onnx ai/exports/damage-onnx.json \
   ai/weights/damage-seg.pt ai/weights/parts.pt ai/weights/severity.pt \
-  ai/weights/damage.pt \
   ai/runs/damage-seg/weights/best.pt ai/runs/parts/weights/best.pt \
-  ai/runs/damage/weights/best.pt ai/runs/severity/weights/best.pt
+  ai/runs/severity/weights/best.pt
 
 echo
 show_section "Сводные отчёты (сравни с тем, что в git)" \
   ai/runs/env.json ai/runs/damage-metrics.json ai/runs/parts-metrics.json \
   ai/runs/damage-seg-metrics.json ai/runs/severity-metrics.json \
+  ai/runs/damage-seg-pred-masks.json ai/runs/parts-pred-masks.json \
   ai/runs/MODEL_CARD.md ai/runs/damage-seg/results.csv ai/runs/parts/results.csv \
   ai/runs/damage-seg/train_summary.json ai/runs/parts/train_summary.json \
   ai/runs/damage-seg/args.yaml ai/runs/parts/args.yaml \

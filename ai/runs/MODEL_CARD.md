@@ -1,6 +1,6 @@
 # MODEL_CARD — CV-модели «Честного ущерба»
 
-Сформировано: 2026-12-11T15:43:42.258128+00:00 кем: Zerumi
+Сформировано: 2026-12-11T22:41:14.079281+00:00 кем: Zerumi
 
 | Поле | Значение |
 |---|---|
@@ -85,13 +85,34 @@
 
 ## Модели и артефакты
 
-- `exports/damage-onnx.json` — 0.0 MB, sha256 `5e665b7a7ddeba75…`
-- `exports/damage-seg-onnx.json` — 0.0 MB, sha256 `838010fd75e4a100…`
-- `exports/damage-seg.onnx` — 89.9 MB, sha256 `2775c94e872815c3…`
-- `exports/damage.onnx` — 80.7 MB, sha256 `4723c703030bf6e1…`
+- `exports/damage-seg-onnx.json` — 0.0 MB, sha256 `3a91de8742db3bb5…`
+- `exports/damage-seg.onnx` — 89.9 MB, sha256 `590ea902a3efe571…`
 - `exports/parts-onnx.json` — 0.0 MB, sha256 `a5af129be7ea3949…`
 - `exports/parts.onnx` — 90.0 MB, sha256 `2c495784a7d6ab43…`
 - `weights/damage-seg.pt` — 45.2 MB, sha256 `83cfdd4fe3e96d86…`
+
+### Прогон `damage`
+| Поле | Значение |
+|---|---|
+| batch | 8 |
+| data | /home/zerumi/ai-insurance-screener/ai/data/cardd-yolo/dataset.yaml |
+| epoch_seconds | 35.73 |
+| epochs | 100 |
+| freeze | 0 |
+| imgsz | 1024 |
+| model | yolo11m.pt |
+| peak_vram_gib | 9.45 |
+| preset | damage |
+| save_dir | /home/zerumi/ai-insurance-screener/ai/runs/damage |
+| seed | 20261207 |
+| smoke | False |
+| wall_seconds | 3583.8 |
+| workers | 6 |
+| fitness | 0.5412 |
+| metrics/mAP50(B) | 0.7094 |
+| metrics/mAP50-95(B) | 0.5412 |
+| metrics/precision(B) | 0.7863 |
+| metrics/recall(B) | 0.6803 |
 
 ### Прогон `damage-seg`
 | Поле | Значение |
@@ -110,54 +131,77 @@
 | smoke | False |
 | wall_seconds | 4994.1 |
 | workers | 6 |
+| fitness | 1.1018 |
+| metrics/mAP50(B) | 0.7251 |
+| metrics/mAP50(M) | 0.7182 |
+| metrics/mAP50-95(B) | 0.5634 |
+| metrics/mAP50-95(M) | 0.5384 |
+| metrics/precision(B) | 0.7387 |
+| metrics/precision(M) | 0.744 |
+| metrics/recall(B) | 0.7204 |
+| metrics/recall(M) | 0.7178 |
 
-### Прогон `damage-seg-smoke`
+### Прогон `parts`
 | Поле | Значение |
 |---|---|
 | batch | 8 |
-| data | /home/zerumi/ai-insurance-screener/ai/data/cardd-seg/dataset.yaml |
-| epoch_seconds | 28.3 |
-| epochs | 1 |
+| data | /home/zerumi/ai-insurance-screener/ai/data/carparts-seg/dataset.yaml |
+| epoch_seconds | 75.55 |
+| epochs | 100 |
 | freeze | 0 |
-| imgsz | 640 |
+| imgsz | 1024 |
 | model | yolo11m-seg.pt |
-| peak_vram_gib | 4.6 |
-| preset | damage |
-| save_dir | /home/zerumi/ai-insurance-screener/ai/runs/damage-seg-smoke |
+| peak_vram_gib | 11.73 |
+| preset | parts |
+| save_dir | /home/zerumi/ai-insurance-screener/ai/runs/parts |
 | seed | 20261207 |
-| smoke | True |
-| wall_seconds | 47.8 |
+| smoke | False |
+| wall_seconds | 7576.7 |
 | workers | 6 |
-
-### Прогон `damage-seg-smoke-2`
-| Поле | Значение |
-|---|---|
-| batch | 8 |
-| data | /home/zerumi/ai-insurance-screener/ai/data/cardd-seg/dataset.yaml |
-| epoch_seconds | 27.69 |
-| epochs | 1 |
-| freeze | 0 |
-| imgsz | 640 |
-| model | yolo11m-seg.pt |
-| peak_vram_gib | 4.6 |
-| preset | damage |
-| save_dir | /home/zerumi/ai-insurance-screener/ai/runs/damage-seg-smoke-2 |
-| seed | 20261207 |
-| smoke | True |
-| wall_seconds | 44.9 |
-| workers | 6 |
+| fitness | 1.2973 |
+| metrics/mAP50(B) | 0.7501 |
+| metrics/mAP50(M) | 0.7563 |
+| metrics/mAP50-95(B) | 0.6609 |
+| metrics/mAP50-95(M) | 0.6364 |
+| metrics/precision(B) | 0.7297 |
+| metrics/precision(M) | 0.7313 |
+| metrics/recall(B) | 0.7796 |
+| metrics/recall(M) | 0.7946 |
 
 ## Метрики
 
+### damage
+- data: `"/home/zerumi/ai-insurance-screener/ai/data/cardd-yolo/dataset.yaml"`
+- imgsz: `1024`
+- mAP50: `0.7093`
+- mAP50-95: `0.5417`
+- note: `"метрики на чужом домене (CarDD/carparts-seg); eval на российских фото клиентов ещё не собран"`
+- precision: `0.7872`
+- recall: `0.6806`
+- save_dir: `"/home/zerumi/ai-insurance-screener/runs/detect/val-2"`
+- task: `"damage"`
+- weights: `"ai/runs/damage/weights/best.pt"`
+
+| Класс | AP@50 | AP |
+|---|---|---|
+| crack | 0.3985 | 0.1901 |
+| dent | 0.5211 | 0.2814 |
+| glass shatter | 0.9927 | 0.8681 |
+| lamp broken | 0.887 | 0.722 |
+| scratch | 0.52 | 0.3063 |
+| tire flat | 0.9366 | 0.8824 |
+
 ### damage-seg
+- conf: `0.001`
+- confusion_conf: `0.25`
 - data: `"/home/zerumi/ai-insurance-screener/ai/data/cardd-seg/dataset.yaml"`
 - imgsz: `1024`
 - mAP50: `0.7257`
 - mAP50-95: `0.5643`
-- mask: `null`
+- mask: `{"mAP50": 0.7172, "mAP50-95": 0.5378, "precision": 0.7423, "recall": 0.7162}`
 - note: `"метрики на чужом домене (CarDD/carparts-seg); eval на российских фото клиентов ещё не собран"`
-- per_class_mask: `null`
-- plots: `"/home/zerumi/ai-insurance-screener/ai/runs/damage-seg-eval"`
+- per_class_mask: `[{"ap": 0.094, "ap50": 0.3282, "class": "crack"}, {"ap": 0.2928, "ap50": 0.5713, "class": "dent"}, {"ap": 0.8709, "ap50": 0.9901, "class": "glass shatter"}, {"ap": 0.733, "ap50": 0.8876, "class": "lamp broken"}, {"ap": 0.2769, "ap50": 0.5375, "class": "scratch"}, {"ap": 0.9592, "ap50": 0.9885, "class": "tire flat"}]`
+- plots: `"/home/zerumi/ai-insurance-screener/ai/runs/damage-seg-eval-2"`
 - precision: `0.7377`
 - recall: `0.7206`
 - task: `"damage-seg"`
@@ -171,6 +215,55 @@
 | lamp broken | 0.8799 | 0.7323 |
 | scratch | 0.5508 | 0.3324 |
 | tire flat | 0.9885 | 0.9549 |
+
+Маски (AP@50 / AP) — по ним судят о площади, то есть о нормо-часах:
+
+| Класс | AP@50 | AP |
+|---|---|---|
+| crack | 0.3282 | 0.094 |
+| dent | 0.5713 | 0.2928 |
+| glass shatter | 0.9901 | 0.8709 |
+| lamp broken | 0.8876 | 0.733 |
+| scratch | 0.5375 | 0.2769 |
+| tire flat | 0.9885 | 0.9592 |
+
+### parts
+- data: `"/home/zerumi/ai-insurance-screener/ai/data/carparts-seg/dataset.yaml"`
+- imgsz: `1024`
+- mAP50: `0.7501`
+- mAP50-95: `0.6608`
+- note: `"метрики на чужом домене (CarDD/carparts-seg); eval на российских фото клиентов ещё не собран"`
+- precision: `0.729`
+- recall: `0.7804`
+- save_dir: `"/home/zerumi/ai-insurance-screener/runs/segment/val"`
+- task: `"parts"`
+- weights: `"ai/runs/parts/weights/best.pt"`
+
+| Класс | AP@50 | AP |
+|---|---|---|
+| back_bumper | 0.9497 | 0.8519 |
+| back_door | 0.9443 | 0.8884 |
+| back_glass | 0.9643 | 0.8892 |
+| back_left_door | 0.9222 | 0.8719 |
+| back_left_light | 0.6177 | 0.4583 |
+| back_light | 0.8778 | 0.7074 |
+| back_right_door | 0.7464 | 0.6842 |
+| back_right_light | 0.4765 | 0.3955 |
+| front_bumper | 0.969 | 0.9166 |
+| front_door | 0.9409 | 0.8873 |
+| front_glass | 0.9725 | 0.9437 |
+| front_left_door | 0.574 | 0.5693 |
+| front_left_light | 0.7252 | 0.5627 |
+| front_light | 0.9039 | 0.7486 |
+| front_right_door | 0.5342 | 0.5221 |
+| front_right_light | 0.7903 | 0.6917 |
+| hood | 0.967 | 0.9101 |
+| left_mirror | 0.6985 | 0.4777 |
+| object | 0.0 | 0.0 |
+| right_mirror | 0.6519 | 0.4419 |
+| tailgate | 0.736 | 0.6262 |
+| trunk | 0.8691 | 0.8485 |
+| wheel | 0.422 | 0.3062 |
 
 ## Что эти модели не обещают
 

@@ -1,7 +1,9 @@
 """Мерка предсказанных масок против разметки: смещение площади и ложные маски.
 
 Считает то, что важно для калькулятора, а не «mAP вообще»:
-  - IoU маски предсказание↔разметка на совпавших экземплярах;
+  - recall/precision на пороге обнаружения — рабочая точка сервиса, а не mAP с val;
+  - IoU маски предсказание↔разметка на совпавших экземплярах (медиана и полоса
+    p10…p90 — по ней видно, выдержит ли связка damage×part свой порог IoU 0.5);
   - площадь предсказанной маски / площадь маски разметки — медиана и полоса p10…p90
     по классам. Именно полоса, а не медиана, идёт в отчёт: нормо-час берётся из
     площади, и смещение систематическое (по разметке CarDD crack ×1.30 на сетке
@@ -205,6 +207,7 @@ def main() -> int:
       print(f"{image_path.name}: предсказаний {len(detections)}, разметки {len(gt)}", flush=True)
 
   measured = len(frames) - unreadable
+  matched_total = sum(len(stats["mask_iou"]) for stats in per_class.values())
   report = {
     "onnx": str(onnx_path),
     "onnx_sha256": sha256_file(onnx_path),
@@ -222,19 +225,25 @@ def main() -> int:
     "frames_unreadable": unreadable,
     "gt_instances": gt_count,
     "detections": det_count,
-    "matched": sum(len(stats["mask_iou"]) for stats in per_class.values()),
+    "matched": matched_total,
     "missed_gt": missed,
     "false_positives": fp_count,
+    # Recall/precision на пороге сервиса, а не mAP: на conf 0.001 mAP выше и этой
+    # рабочей точки не обещает, а отчёт строится именно на ней.
+    "recall_at_conf": round(matched_total / gt_count, 4) if gt_count else None,
+    "precision_at_conf": round(matched_total / det_count, 4) if det_count else None,
     "seconds_per_frame": round(elapsed / max(1, measured), 3),
     "classes": {
       name: {
         "gt_instances": gt_per_class[name],
         "matched": len(per_class[name]["mask_iou"]),
+        "recall_at_conf": round(len(per_class[name]["mask_iou"]) / gt_per_class[name], 4) if gt_per_class[name] else None,
         "false_positives": len(fp_area[name]),
         "false_positive_frames": fp_frames[name],
         "box_iou_median": round(p(per_class[name]["box_iou"], 50), 4),
         "mask_iou_median": round(p(per_class[name]["mask_iou"], 50), 4),
         "mask_iou_p10": round(p(per_class[name]["mask_iou"], 10), 4),
+        "mask_iou_p90": round(p(per_class[name]["mask_iou"], 90), 4),
         "area_ratio_median": round(p(per_class[name]["area_ratio"], 50), 4),
         "area_ratio_p10": round(p(per_class[name]["area_ratio"], 10), 4),
         "area_ratio_p90": round(p(per_class[name]["area_ratio"], 90), 4),
@@ -249,13 +258,18 @@ def main() -> int:
 
   print(f"\nкадров {measured}, разметки {gt_count}, предсказаний {det_count}, совпало {report['matched']}, "
         f"пропущено {missed}, ложных {fp_count}, {report['seconds_per_frame']} с/кадр")
-  print(f"{'класс':<16} {'GT':>5} {'совпало':>8} {'FP':>5} {'IoU маски':>10} {'площадь/GT':>20} {'медиана FP, px':>15}")
+  print(f"recall {report['recall_at_conf']}, precision {report['precision_at_conf']} при conf={args.conf}")
+  print(f"{'класс':<16} {'GT':>5} {'совпало':>8} {'recall':>7} {'FP':>5} {'IoU маски':>10} {'IoU p10…p90':>15} "
+        f"{'площадь/GT':>11} {'площадь p10…p90':>15} {'медиана FP, px':>14}")
   for name in names:
     stats = report["classes"][name]
-    print(f"{name:<16} {stats['gt_instances']:>5} {stats['matched']:>8} {stats['false_positives']:>5} "
-          f"{stats['mask_iou_median']:>10.3f} {stats['area_ratio_median']:.3f} "
-          f"[{stats['area_ratio_p10']:.3f}…{stats['area_ratio_p90']:.3f}] "
-          f"{stats['false_positive_area_median_px']:>15.0f}")
+    recall = "-" if stats["recall_at_conf"] is None else f"{stats['recall_at_conf']:.3f}"
+    mask_iou_range = f"[{stats['mask_iou_p10']:.3f}…{stats['mask_iou_p90']:.3f}]"
+    area_range = f"[{stats['area_ratio_p10']:.3f}…{stats['area_ratio_p90']:.3f}]"
+    print(f"{name:<16} {stats['gt_instances']:>5} {stats['matched']:>8} {recall:>7} "
+          f"{stats['false_positives']:>5} {stats['mask_iou_median']:>10.3f} {mask_iou_range:>15} "
+          f"{stats['area_ratio_median']:>11.3f} {area_range:>15} "
+          f"{stats['false_positive_area_median_px']:>14.0f}")
   print(f"отчёт: {out_path}")
   return 0
 
