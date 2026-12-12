@@ -2,7 +2,12 @@
 # (CarDD — research-only, carparts-seg/Ultralytics — AGPL-3.0). В git живёт только
 # код пакета ai/train/; артефакты передаются с бокса отдельно (collect_artifacts.sh).
 # Правила якорные (с leading /): ai/train/data/ — это код, его игнорировать нельзя.
-/data/
+# Из каталога данных в git попадает только report.json конвертера: он несёт число
+# разметок по сплитам, из них считается GT метрик. Сами изображения и метки — нет.
+/data/*
+!/data/*/
+/data/*/*
+!/data/*/report.json
 /weights/
 /exports/
 .venv/

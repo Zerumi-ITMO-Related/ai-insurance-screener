@@ -1,0 +1,65 @@
+{
+  "annotations_written": {
+    "test/crack": 58,
+    "test/dent": 206,
+    "test/glass shatter": 54,
+    "test/lamp broken": 45,
+    "test/scratch": 272,
+    "test/tire flat": 27,
+    "train/crack": 455,
+    "train/dent": 1256,
+    "train/glass shatter": 323,
+    "train/lamp broken": 356,
+    "train/scratch": 1755,
+    "train/tire flat": 150,
+    "val/crack": 138,
+    "val/dent": 344,
+    "val/glass shatter": 98,
+    "val/lamp broken": 93,
+    "val/scratch": 533,
+    "val/tire flat": 48
+  },
+  "bbox_in_pixels": 0,
+  "class_order": [
+    "dent",
+    "scratch",
+    "crack",
+    "glass shatter",
+    "lamp broken",
+    "tire flat"
+  ],
+  "images_written": {
+    "test": 306,
+    "train": 1947,
+    "val": 563
+  },
+  "labels_out_of_dictionary": {},
+  "license": "research-only — только исследование, в git не коммитить",
+  "link_modes": {
+    "exists": 2816
+  },
+  "mask_clipped": 0,
+  "mask_decode_errors": 0,
+  "mask_decode_samples": [],
+  "mask_decoded": 6211,
+  "mask_degenerate": 0,
+  "mask_multi_contour": 0,
+  "mask_polygons": 6211,
+  "median_polygon_points": 25,
+  "mode": "segmentation (полигоны)",
+  "polygon_in_pixels": 0,
+  "polygon_sources": {
+    "mask (контур)": 6211
+  },
+  "samples_in_source": 2816,
+  "samples_total": 2816,
+  "segmentation_instances_available": 6211,
+  "skipped": {},
+  "source": "harpreetsahota/CarDD (FiftyOne-экспорт)",
+  "split_ratios": {
+    "test": 0.1,
+    "train": 0.7,
+    "val": 0.2
+  },
+  "split_rule": "детерминированный по sha256 имени файла; официальные сплиты статьи в HF-экспорте отсутствуют"
+}

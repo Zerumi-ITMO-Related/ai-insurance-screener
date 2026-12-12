@@ -1,6 +1,6 @@
 # MODEL_CARD — CV-модели «Честного ущерба»
 
-Сформировано: 2026-12-11T22:41:14.079281+00:00 кем: Zerumi
+Сформировано: 2026-12-12T01:35:28.035823+00:00 кем: Zerumi
 
 | Поле | Значение |
 |---|---|
@@ -85,9 +85,9 @@
 
 ## Модели и артефакты
 
-- `exports/damage-seg-onnx.json` — 0.0 MB, sha256 `3a91de8742db3bb5…`
-- `exports/damage-seg.onnx` — 89.9 MB, sha256 `590ea902a3efe571…`
-- `exports/parts-onnx.json` — 0.0 MB, sha256 `a5af129be7ea3949…`
+- `exports/damage-seg-onnx.json` — 0.0 MB, sha256 `f12c3c51835bc2a8…`
+- `exports/damage-seg.onnx` — 89.9 MB, sha256 `f999dbcc97edd661…`
+- `exports/parts-onnx.json` — 0.0 MB, sha256 `823e95e770997a67…`
 - `exports/parts.onnx` — 90.0 MB, sha256 `2c495784a7d6ab43…`
 - `weights/damage-seg.pt` — 45.2 MB, sha256 `83cfdd4fe3e96d86…`
 
@@ -195,13 +195,13 @@
 - conf: `0.001`
 - confusion_conf: `0.25`
 - data: `"/home/zerumi/ai-insurance-screener/ai/data/cardd-seg/dataset.yaml"`
+- eval_run_dir: `"/home/zerumi/ai-insurance-screener/ai/runs/damage-seg-eval-3"`
 - imgsz: `1024`
 - mAP50: `0.7257`
 - mAP50-95: `0.5643`
 - mask: `{"mAP50": 0.7172, "mAP50-95": 0.5378, "precision": 0.7423, "recall": 0.7162}`
 - note: `"метрики на чужом домене (CarDD/carparts-seg); eval на российских фото клиентов ещё не собран"`
 - per_class_mask: `[{"ap": 0.094, "ap50": 0.3282, "class": "crack"}, {"ap": 0.2928, "ap50": 0.5713, "class": "dent"}, {"ap": 0.8709, "ap50": 0.9901, "class": "glass shatter"}, {"ap": 0.733, "ap50": 0.8876, "class": "lamp broken"}, {"ap": 0.2769, "ap50": 0.5375, "class": "scratch"}, {"ap": 0.9592, "ap50": 0.9885, "class": "tire flat"}]`
-- plots: `"/home/zerumi/ai-insurance-screener/ai/runs/damage-seg-eval-2"`
 - precision: `0.7377`
 - recall: `0.7206`
 - task: `"damage-seg"`

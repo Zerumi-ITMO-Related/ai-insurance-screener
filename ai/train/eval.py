@@ -146,7 +146,10 @@ def evaluate_yolo(task: str, weights: Path, data: Path, imgsz: int, device: str,
     "per_class_mask": per_class_of(mask_group) if mask_group is not None else None,
     "confusion_labels": confusion_labels,
     "confusion_matrix": matrix.tolist() if matrix is not None and hasattr(matrix, "tolist") else matrix,
-    "plots": str(getattr(results, "save_dir", "")),
+    # Папка прогона с графиками. Раньше ключ назывался `plots`, и потребитель JSON
+    # читал путь как флаг; факт записи графиков здесь не спорный — plots=True стоит
+    # выше в обоих прогонах.
+    "eval_run_dir": str(getattr(results, "save_dir", "")),
     "note": DOMAIN_NOTE,
   }
   print(f"{task}: mAP50 {summary['mAP50']}, mAP50-95 {summary['mAP50-95']}, P {summary['precision']}, R {summary['recall']}")

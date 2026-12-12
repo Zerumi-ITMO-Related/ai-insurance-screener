@@ -16,7 +16,8 @@
 #   --epochs N                 переопределить число эпох
 #   --fresh                    удалить выходы прежнего прогона в ai/runs, кроме logs/
 #                              и env.json; ai/weights и ai/exports не трогает никогда
-#   --pack                     в конце собрать артефакты в tar для возврата на Mac
+#   --pack                     в конце собрать артефакты в tar для возврата на Mac;
+#                              без этапа обучения r2 архив собирается без весов и ONNX
 #
 # Вне рутины здесь: carparts-seg (part-детектор уже обучен и выгружен — train_parts.py
 # остаётся на случай переналадки; его сайдкар parts-onnx.json без секции contract,
@@ -183,7 +184,15 @@ echo "Полный лог: $LOG"
 echo "Ни датасеты, ни веса, ни прогоны в git не попадают — коммитить здесь нечего."
 
 if [[ "$PACK" == "1" ]]; then
-  bash "$TRAIN/collect_artifacts.sh" --pack
-else
+  if wants r2; then
+    bash "$TRAIN/collect_artifacts.sh" --pack
+  else
+    bash "$TRAIN/collect_artifacts.sh" --pack --no-weights
+  fi
+elif wants r2; then
   echo "Вернуть результат на Mac: bash ai/train/collect_artifacts.sh --pack"
+else
+  # Обучения в этом прогоне не было (мерки r5/r6): весов и ONNX на Mac уже есть,
+  # поэтому архив собирают без моделей — иначе сотни МБ ради сотен КБ сводок.
+  echo "Вернуть только отчёты на Mac: bash ai/train/collect_artifacts.sh --pack --no-weights"
 fi

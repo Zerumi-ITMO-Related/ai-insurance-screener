@@ -46,8 +46,8 @@ RTX 5070 Ti. MacBook Air M1 для обучения не используетс�
 |---|---|
 | `SETUP_WINDOWS.md` | установка WSL2 + CUDA + venv, отказоустойчивость, частые сбои |
 | `run_all.ps1` | Windows: проверка драйвера/WSL, `.wslconfig`, клон, запуск `run_all.sh` — всё в одну команду |
-| `run_all.sh` | WSL: R0 → CarDD-полигоны → smoke → R2 damage-seg → R5 с логом в `ai/runs/logs/`; флаги `--fresh`, `--pack` |
-| `collect_artifacts.sh` | инвентаризация результатов прогона; `--pack` собирает модели и отчёты в tar для возврата на Mac |
+| `run_all.sh` | WSL: R0 → CarDD-полигоны → smoke → R2 damage-seg → R5 (мерки) → R6 (мерка предсказанных масок), лог в `ai/runs/logs/`; флаги `--stages`, `--fresh`, `--pack` |
+| `collect_artifacts.sh` | инвентаризация результатов прогона; `--pack` собирает модели и отчёты в tar для возврата на Mac, `--pack --no-weights` — только отчёты (прогон мерок не обучает модели) |
 | `wslconfig.example` | `.wslconfig` хоста: 24 ГБ памяти WSL, иначе лимит 16 ГБ при 32 ГБ RAM |
 | `requirements.txt` | зависимости, cu128-индекс прописан в файле |
 | `verify_env.py` | R0: CUDA/архитектура sm_120, VRAM, RAM, диск, smoke-forward → `ai/runs/env.json` |
@@ -84,7 +84,8 @@ R5  eval.py --task damage-seg          → метрики по классам + 
     export_onnx.py --name damage-seg   → ONNX + sidecar с формами и флагами постобработки
     manifest.py                        → MODEL_CARD.md
 R6  measure_pred_masks.py              → recall/IoU/полоса площади и ложные маски на test-сплите
-    collect_artifacts.sh --pack        → tar с моделями и отчётами на диск Windows
+    collect_artifacts.sh --pack        → tar с моделями и отчётами на диск Windows;
+                                         для перезапуска только R5/R6 — `--pack --no-weights`
 ```
 
 Порядок целиком выполняет `run_all.sh` — руками эти команды можно гонять только

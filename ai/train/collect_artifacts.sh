@@ -6,17 +6,22 @@
 # на диск Windows, чтобы забрать их на Mac без повторного обучения.
 #
 # Запуск внутри WSL:
-#   bash ai/train/collect_artifacts.sh            # только показать
-#   bash ai/train/collect_artifacts.sh --pack     # показать + собрать архив
+#   bash ai/train/collect_artifacts.sh                  # только показать
+#   bash ai/train/collect_artifacts.sh --pack           # показать + собрать архив
+#   bash ai/train/collect_artifacts.sh --pack --no-weights
+#     архив только с отчётами: для прогонов мерок (r5/r6), где весов и ONNX не
+#     обучают — с моделями такой архив весит сотни МБ ради сотен КБ сводок.
 set -uo pipefail
 
 REPO="${REPO:-$HOME/ai-insurance-screener}"
 PACK=0
+MODELS=1
 while [ $# -gt 0 ]; do
   case "$1" in
     --pack) PACK=1 ;;
+    --no-weights) MODELS=0 ;;
     --repo) REPO="${2:?--repo требует путь}"; shift ;;
-    *) echo "Неизвестный аргумент: $1 (ждёт --pack или --repo <путь>)"; exit 1 ;;
+    *) echo "Неизвестный аргумент: $1 (ждёт --pack, --no-weights или --repo <путь>)"; exit 1 ;;
   esac
   shift
 done
@@ -108,14 +113,18 @@ if [ "$PACK" -eq 1 ]; then
   done
   # Только модели: last.pt (промежуточный вес) и best.onnx рядом с best.pt (дубль
   # экспорта) в архив не идут — с ними архив удваивается ни за что.
-  while IFS= read -r path; do
-    mkdir -p "$STAGE/$(dirname "$path")" && cp -a "$path" "$STAGE/$path"
-  done < <(find ai/exports ai/weights -maxdepth 1 \( -name '*.onnx' -o -name '*.pt' \) 2>/dev/null | sort)
-  while IFS= read -r path; do
-    [ -e "$STAGE/$path" ] && continue
-    mkdir -p "$STAGE/$(dirname "$path")" && cp -a "$path" "$STAGE/$path"
-    echo "  добавил веса из прогона, которых нет в ai/weights: $path"
-  done < <(find ai/runs -maxdepth 3 -name 'best.pt' -not -name 'last.pt' 2>/dev/null | sort)
+  if [ "$MODELS" -eq 1 ]; then
+    while IFS= read -r path; do
+      mkdir -p "$STAGE/$(dirname "$path")" && cp -a "$path" "$STAGE/$path"
+    done < <(find ai/exports ai/weights -maxdepth 1 \( -name '*.onnx' -o -name '*.pt' \) 2>/dev/null | sort)
+    while IFS= read -r path; do
+      [ -e "$STAGE/$path" ] && continue
+      mkdir -p "$STAGE/$(dirname "$path")" && cp -a "$path" "$STAGE/$path"
+      echo "  добавил веса из прогона, которых нет в ai/weights: $path"
+    done < <(find ai/runs -maxdepth 3 -name 'best.pt' -not -name 'last.pt' 2>/dev/null | sort)
+  else
+    echo "  --no-weights: весов и ONNX в архиве нет — только сводные отчёты"
+  fi
   if [ -z "$(ls -A "$STAGE" 2>/dev/null)" ]; then
     echo "Собирать нечего: ни весов, ни ONNX, ни отчётов не найдено."
     rm -rf "$STAGE"
