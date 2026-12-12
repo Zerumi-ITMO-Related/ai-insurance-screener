@@ -1,0 +1,161 @@
+-- Приложение 3: категории сложности и укрупнённые показатели трудозатрат (нормо-часы).
+--
+-- Статус здесь — 'needs_verification', и вот почему (правило сверки из AGENTS.md):
+-- текстовый слой PDF и чтение страницы-изображения (рендер 320 dpi) совпали между собой, но
+-- transcription в docs/ai-damage-research-notes.md содержит сдвинутую таблицу: для 0,05 заметки дают
+-- 1,0/1,5/1,9 (в PDF 1,0/1,7/2,0), для 0,10 — 1,4/2,1/2,7 (в PDF 1,6/2,8/3,5), для 0,30 — 4,1/5,3/7,1
+-- (в PDF это строка 0,28), а строку 31 свели в 4,5/5,5/7,5 (в PDF 2,0/4,5/8,0). Расхождение вынесено
+-- человеку; после подтверждения статус меняется на 'human_verified' отдельной миграцией. До этого
+-- калькулятор по нормо-часам обязан отдавать null с finding.
+
+INSERT INTO methodology_complexity_category (
+    edition_id,
+    complexity_category,
+    definition,
+    remark,
+    source_ref,
+    status,
+    verification_note
+)
+SELECT
+    methodology_edition.id,
+    v.complexity_category,
+    v.definition,
+    v.remark,
+    'приложение 3 (примечания к таблице)',
+    'needs_verification',
+    'текстовый слой PDF и чтение страницы-изображения совпали; transcription в заметках отличается формулировкой («сложнопрофилированных» вместо «профилированных», «вытяжек» вместо «вытяжкой») — ожидает решения человека'
+FROM methodology_edition
+CROSS JOIN (VALUES
+    (1,
+     'несложные деформации на простых (несложно профилированных) поверхностях',
+     'Категория сложности не связана с нормированием ремонтов транспортных средств российских изготовителей (ремонт N 1, 2, 3) и зависит от степени повреждения.'),
+    (2,
+     'сложные деформации с образованием складок, вытяжкой металла либо несложные деформации на профилированных поверхностях',
+     NULL),
+    (3,
+     'сложные деформации с изломом ребер жесткости (при нецелесообразности замены, применении реставрации или вставки)',
+     NULL)
+) AS v(complexity_category, definition, remark)
+WHERE methodology_edition.document_number = '755-П' AND methodology_edition.effective_to IS NULL;
+
+INSERT INTO methodology_norm_hour (
+    edition_id,
+    kind,
+    ordinal,
+    area_sqm,
+    complexity_category,
+    norm_hours,
+    description,
+    source_ref,
+    status,
+    verification_note
+)
+SELECT
+    methodology_edition.id,
+    v.kind,
+    v.ordinal,
+    v.area_sqm,
+    v.complexity_category,
+    v.norm_hours,
+    v.description,
+    v.source_ref,
+    'needs_verification',
+    'текстовый слой PDF (90 значений сверены скриптом по всем 30 строкам) и чтение страницы-изображения совпали; transcription в заметках сдвинут: 0,05 → 1,0/1,5/1,9 против 1,0/1,7/2,0 в PDF, 0,10 → 1,4/2,1/2,7 против 1,6/2,8/3,5, 0,30 → 4,1/5,3/7,1 (в PDF это строка 0,28), строка 31 сведена в 4,5/5,5/7,5 против 2,0/4,5/8,0; порядок строк PDF сохранён в ordinal'
+FROM methodology_edition
+CROSS JOIN (VALUES
+    ('body_repair', 1, 0.01::numeric, 1, 0.6::numeric, NULL::text, 'приложение 3, строка 1'),
+    ('body_repair', 1, 0.01::numeric, 2, 0.8::numeric, NULL::text, 'приложение 3, строка 1'),
+    ('body_repair', 1, 0.01::numeric, 3, 1.1::numeric, NULL::text, 'приложение 3, строка 1'),
+    ('body_repair', 2, 0.02::numeric, 1, 0.7::numeric, NULL::text, 'приложение 3, строка 2'),
+    ('body_repair', 2, 0.02::numeric, 2, 1.0::numeric, NULL::text, 'приложение 3, строка 2'),
+    ('body_repair', 2, 0.02::numeric, 3, 1.3::numeric, NULL::text, 'приложение 3, строка 2'),
+    ('body_repair', 3, 0.03::numeric, 1, 0.8::numeric, NULL::text, 'приложение 3, строка 3'),
+    ('body_repair', 3, 0.03::numeric, 2, 1.1::numeric, NULL::text, 'приложение 3, строка 3'),
+    ('body_repair', 3, 0.03::numeric, 3, 1.5::numeric, NULL::text, 'приложение 3, строка 3'),
+    ('body_repair', 4, 0.04::numeric, 1, 0.9::numeric, NULL::text, 'приложение 3, строка 4'),
+    ('body_repair', 4, 0.04::numeric, 2, 1.3::numeric, NULL::text, 'приложение 3, строка 4'),
+    ('body_repair', 4, 0.04::numeric, 3, 1.7::numeric, NULL::text, 'приложение 3, строка 4'),
+    ('body_repair', 5, 0.05::numeric, 1, 1.0::numeric, NULL::text, 'приложение 3, строка 5'),
+    ('body_repair', 5, 0.05::numeric, 2, 1.7::numeric, NULL::text, 'приложение 3, строка 5'),
+    ('body_repair', 5, 0.05::numeric, 3, 2.0::numeric, NULL::text, 'приложение 3, строка 5'),
+    ('body_repair', 6, 0.06::numeric, 1, 1.1::numeric, NULL::text, 'приложение 3, строка 6'),
+    ('body_repair', 6, 0.06::numeric, 2, 1.9::numeric, NULL::text, 'приложение 3, строка 6'),
+    ('body_repair', 6, 0.06::numeric, 3, 2.4::numeric, NULL::text, 'приложение 3, строка 6'),
+    ('body_repair', 7, 0.07::numeric, 1, 1.2::numeric, NULL::text, 'приложение 3, строка 7'),
+    ('body_repair', 7, 0.07::numeric, 2, 2.3::numeric, NULL::text, 'приложение 3, строка 7'),
+    ('body_repair', 7, 0.07::numeric, 3, 2.7::numeric, NULL::text, 'приложение 3, строка 7'),
+    ('body_repair', 8, 0.08::numeric, 1, 1.3::numeric, NULL::text, 'приложение 3, строка 8'),
+    ('body_repair', 8, 0.08::numeric, 2, 2.4::numeric, NULL::text, 'приложение 3, строка 8'),
+    ('body_repair', 8, 0.08::numeric, 3, 2.9::numeric, NULL::text, 'приложение 3, строка 8'),
+    ('body_repair', 9, 0.09::numeric, 1, 1.4::numeric, NULL::text, 'приложение 3, строка 9'),
+    ('body_repair', 9, 0.09::numeric, 2, 2.5::numeric, NULL::text, 'приложение 3, строка 9'),
+    ('body_repair', 9, 0.09::numeric, 3, 3.3::numeric, NULL::text, 'приложение 3, строка 9'),
+    ('body_repair', 10, 0.10::numeric, 1, 1.6::numeric, NULL::text, 'приложение 3, строка 10'),
+    ('body_repair', 10, 0.10::numeric, 2, 2.8::numeric, NULL::text, 'приложение 3, строка 10'),
+    ('body_repair', 10, 0.10::numeric, 3, 3.5::numeric, NULL::text, 'приложение 3, строка 10'),
+    ('body_repair', 11, 0.11::numeric, 1, 1.7::numeric, NULL::text, 'приложение 3, строка 11'),
+    ('body_repair', 11, 0.11::numeric, 2, 2.9::numeric, NULL::text, 'приложение 3, строка 11'),
+    ('body_repair', 11, 0.11::numeric, 3, 3.8::numeric, NULL::text, 'приложение 3, строка 11'),
+    ('body_repair', 12, 0.12::numeric, 1, 1.9::numeric, NULL::text, 'приложение 3, строка 12'),
+    ('body_repair', 12, 0.12::numeric, 2, 3.1::numeric, NULL::text, 'приложение 3, строка 12'),
+    ('body_repair', 12, 0.12::numeric, 3, 3.9::numeric, NULL::text, 'приложение 3, строка 12'),
+    ('body_repair', 13, 0.13::numeric, 1, 2.0::numeric, NULL::text, 'приложение 3, строка 13'),
+    ('body_repair', 13, 0.13::numeric, 2, 3.3::numeric, NULL::text, 'приложение 3, строка 13'),
+    ('body_repair', 13, 0.13::numeric, 3, 4.1::numeric, NULL::text, 'приложение 3, строка 13'),
+    ('body_repair', 14, 0.14::numeric, 1, 2.2::numeric, NULL::text, 'приложение 3, строка 14'),
+    ('body_repair', 14, 0.14::numeric, 2, 3.5::numeric, NULL::text, 'приложение 3, строка 14'),
+    ('body_repair', 14, 0.14::numeric, 3, 4.4::numeric, NULL::text, 'приложение 3, строка 14'),
+    ('body_repair', 15, 0.15::numeric, 1, 2.4::numeric, NULL::text, 'приложение 3, строка 15'),
+    ('body_repair', 15, 0.15::numeric, 2, 3.6::numeric, NULL::text, 'приложение 3, строка 15'),
+    ('body_repair', 15, 0.15::numeric, 3, 4.6::numeric, NULL::text, 'приложение 3, строка 15'),
+    ('body_repair', 16, 0.16::numeric, 1, 2.5::numeric, NULL::text, 'приложение 3, строка 16'),
+    ('body_repair', 16, 0.16::numeric, 2, 3.7::numeric, NULL::text, 'приложение 3, строка 16'),
+    ('body_repair', 16, 0.16::numeric, 3, 4.8::numeric, NULL::text, 'приложение 3, строка 16'),
+    ('body_repair', 17, 0.17::numeric, 1, 2.7::numeric, NULL::text, 'приложение 3, строка 17'),
+    ('body_repair', 17, 0.17::numeric, 2, 3.8::numeric, NULL::text, 'приложение 3, строка 17'),
+    ('body_repair', 17, 0.17::numeric, 3, 5.0::numeric, NULL::text, 'приложение 3, строка 17'),
+    ('body_repair', 18, 0.18::numeric, 1, 2.9::numeric, NULL::text, 'приложение 3, строка 18'),
+    ('body_repair', 18, 0.18::numeric, 2, 4.0::numeric, NULL::text, 'приложение 3, строка 18'),
+    ('body_repair', 18, 0.18::numeric, 3, 5.2::numeric, NULL::text, 'приложение 3, строка 18'),
+    ('body_repair', 19, 0.19::numeric, 1, 3.0::numeric, NULL::text, 'приложение 3, строка 19'),
+    ('body_repair', 19, 0.19::numeric, 2, 4.2::numeric, NULL::text, 'приложение 3, строка 19'),
+    ('body_repair', 19, 0.19::numeric, 3, 5.4::numeric, NULL::text, 'приложение 3, строка 19'),
+    ('body_repair', 20, 0.20::numeric, 1, 3.1::numeric, NULL::text, 'приложение 3, строка 20'),
+    ('body_repair', 20, 0.20::numeric, 2, 4.3::numeric, NULL::text, 'приложение 3, строка 20'),
+    ('body_repair', 20, 0.20::numeric, 3, 5.6::numeric, NULL::text, 'приложение 3, строка 20'),
+    ('body_repair', 21, 0.21::numeric, 1, 3.3::numeric, NULL::text, 'приложение 3, строка 21'),
+    ('body_repair', 21, 0.21::numeric, 2, 4.4::numeric, NULL::text, 'приложение 3, строка 21'),
+    ('body_repair', 21, 0.21::numeric, 3, 5.7::numeric, NULL::text, 'приложение 3, строка 21'),
+    ('body_repair', 22, 0.22::numeric, 1, 3.4::numeric, NULL::text, 'приложение 3, строка 22'),
+    ('body_repair', 22, 0.22::numeric, 2, 4.5::numeric, NULL::text, 'приложение 3, строка 22'),
+    ('body_repair', 22, 0.22::numeric, 3, 5.8::numeric, NULL::text, 'приложение 3, строка 22'),
+    ('body_repair', 23, 0.23::numeric, 1, 3.5::numeric, NULL::text, 'приложение 3, строка 23'),
+    ('body_repair', 23, 0.23::numeric, 2, 4.7::numeric, NULL::text, 'приложение 3, строка 23'),
+    ('body_repair', 23, 0.23::numeric, 3, 6.0::numeric, NULL::text, 'приложение 3, строка 23'),
+    ('body_repair', 24, 0.24::numeric, 1, 3.7::numeric, NULL::text, 'приложение 3, строка 24'),
+    ('body_repair', 24, 0.24::numeric, 2, 4.8::numeric, NULL::text, 'приложение 3, строка 24'),
+    ('body_repair', 24, 0.24::numeric, 3, 6.3::numeric, NULL::text, 'приложение 3, строка 24'),
+    ('body_repair', 25, 0.25::numeric, 1, 3.8::numeric, NULL::text, 'приложение 3, строка 25'),
+    ('body_repair', 25, 0.25::numeric, 2, 5.0::numeric, NULL::text, 'приложение 3, строка 25'),
+    ('body_repair', 25, 0.25::numeric, 3, 6.5::numeric, NULL::text, 'приложение 3, строка 25'),
+    ('body_repair', 26, 0.26::numeric, 1, 3.9::numeric, NULL::text, 'приложение 3, строка 26'),
+    ('body_repair', 26, 0.26::numeric, 2, 5.1::numeric, NULL::text, 'приложение 3, строка 26'),
+    ('body_repair', 26, 0.26::numeric, 3, 6.7::numeric, NULL::text, 'приложение 3, строка 26'),
+    ('body_repair', 27, 0.27::numeric, 1, 4.0::numeric, NULL::text, 'приложение 3, строка 27'),
+    ('body_repair', 27, 0.27::numeric, 2, 5.2::numeric, NULL::text, 'приложение 3, строка 27'),
+    ('body_repair', 27, 0.27::numeric, 3, 6.9::numeric, NULL::text, 'приложение 3, строка 27'),
+    ('body_repair', 28, 0.28::numeric, 1, 4.1::numeric, NULL::text, 'приложение 3, строка 28'),
+    ('body_repair', 28, 0.28::numeric, 2, 5.3::numeric, NULL::text, 'приложение 3, строка 28'),
+    ('body_repair', 28, 0.28::numeric, 3, 7.1::numeric, NULL::text, 'приложение 3, строка 28'),
+    ('body_repair', 29, 0.29::numeric, 1, 4.2::numeric, NULL::text, 'приложение 3, строка 29'),
+    ('body_repair', 29, 0.29::numeric, 2, 5.4::numeric, NULL::text, 'приложение 3, строка 29'),
+    ('body_repair', 29, 0.29::numeric, 3, 7.2::numeric, NULL::text, 'приложение 3, строка 29'),
+    ('body_repair', 30, 0.30::numeric, 1, 4.4::numeric, NULL::text, 'приложение 3, строка 30'),
+    ('body_repair', 30, 0.30::numeric, 2, 5.5::numeric, NULL::text, 'приложение 3, строка 30'),
+    ('body_repair', 30, 0.30::numeric, 3, 7.5::numeric, NULL::text, 'приложение 3, строка 30'),
+    ('twist_repair', 31, NULL::numeric, 1, 2.0::numeric, 'Кузов устранение перекоса — Несложного (проем)', 'приложение 3, строка 31'),
+    ('twist_repair', 31, NULL::numeric, 2, 4.5::numeric, 'Кузов устранение перекоса — Среднего (более одного проема; проем плюс лонжероны)', 'приложение 3, строка 31'),
+    ('twist_repair', 31, NULL::numeric, 3, 8.0::numeric, 'Кузов устранение перекоса — Сложного (каркас кузова - более двух проемов с панелями пола, крыши или лонжеронами)', 'приложение 3, строка 31')
+) AS v(kind, ordinal, area_sqm, complexity_category, norm_hours, description, source_ref)
+WHERE methodology_edition.document_number = '755-П' AND methodology_edition.effective_to IS NULL;
