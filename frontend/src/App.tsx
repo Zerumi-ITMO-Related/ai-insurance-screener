@@ -11,7 +11,7 @@ import type { Attachment, CaseDetails, QuestionnaireFlow, ScreeningReport, Stage
 import './styles.css';
 
 const initialDetails: CaseDetails = {
-  insuranceType: 'OSAGO', insurer: '', paidAmount: '', repairEstimate: '', vehicleMake: '', vehicleModel: '', vehicleYear: '', franchise: '', damages: [],
+  insuranceType: 'OSAGO', insurer: '', paidAmount: '', repairEstimate: '', vehicleMake: '', vehicleModel: '', vehicleYear: '', franchise: '', damages: [], vehicleCategory: null, mileageKm: null,
 };
 
 function ProgressShell({ active, children }: { active: 1 | 2 | 3; children: ReactNode }) {

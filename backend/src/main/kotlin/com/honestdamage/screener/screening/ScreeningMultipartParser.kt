@@ -18,6 +18,9 @@ import kotlinx.serialization.json.Json
 private const val MAX_JSON_FIELD_BYTES = 1024 * 1024
 private const val MAX_ANSWERS = 100
 private const val MAX_TEXT_LENGTH = 2_000
+// Потолка в методике нет; 1 000 000 км отсекает явные опечатки ввода, не отклоняя
+// реальные пробеги. Значение выше потолка → 400, а не «пренебрегаем».
+private const val MAX_MILEAGE_KM = 1_000_000
 private val ALLOWED_MEDIA_TYPES = setOf(
     "application/pdf",
     "image/jpeg",
@@ -205,6 +208,11 @@ private fun validateDetails(details: CaseDetails) {
             if (parsed == null || !parsed.isFinite() || parsed < 0) {
                 throw invalidRequest("Amounts must be non-negative numbers.")
             }
+        }
+    }
+    details.mileageKm?.let { mileage ->
+        if (mileage < 0 || mileage > MAX_MILEAGE_KM) {
+            throw invalidRequest("Mileage must be a whole number of kilometres within 0..$MAX_MILEAGE_KM.")
         }
     }
 }

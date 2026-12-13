@@ -44,6 +44,23 @@ export type SurveyAnswer = {
   label: string;
 };
 
+/**
+ * Категория (вид) ТС — closed-словарь приложения 4 к п. 46 Положения ЦБ РФ № 755-П.
+ * Значения совпадают с `SerialName` enum `VehicleCategory` в backend и с колонкой
+ * `vehicle_category` справочника `methodology_wear_coefficient`.
+ */
+export type VehicleCategory =
+  | 'passenger'
+  | 'truck'
+  | 'bus'
+  | 'trolleybus_tram'
+  | 'trailer_truck'
+  | 'trailer_passenger'
+  | 'motorcycle'
+  | 'moped'
+  | 'special'
+  | 'bicycle';
+
 export type CaseDetails = {
   insuranceType: InsuranceType;
   insurer: string;
@@ -54,6 +71,8 @@ export type CaseDetails = {
   vehicleYear: string;
   franchise: string;
   damages: string[];
+  vehicleCategory: VehicleCategory | null;
+  mileageKm: number | null;
 };
 
 export type Attachment = {

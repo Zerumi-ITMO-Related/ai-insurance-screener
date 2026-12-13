@@ -9,6 +9,7 @@ import com.honestdamage.screener.model.QuestionnaireFlow
 import com.honestdamage.screener.model.ScreeningReport
 import com.honestdamage.screener.model.ScreeningStatus
 import com.honestdamage.screener.model.SurveyAnswer
+import com.honestdamage.screener.model.VehicleCategory
 import com.honestdamage.screener.screening.ScreeningCaseRecord
 import com.honestdamage.screener.screening.ScreeningRepository
 import com.honestdamage.screener.screening.ScreeningInput
@@ -150,6 +151,93 @@ class ApiRoutesTest {
         assertEquals(HttpStatusCode.PayloadTooLarge, response.status)
         assertNull(repository.saved)
     }
+
+    @Test
+    fun `analyze accepts vehicle category and mileage`() = testApplication {
+        val repository = RecordingRepository()
+        val analysisService = RecordingAnalysisService()
+        application {
+            module(
+                config = testConfig(),
+                repositoryOverride = repository,
+                aiAnalysisServiceOverride = analysisService,
+            )
+        }
+
+        val response = client.post("/api/screenings/analyze") {
+            setBody(multipartBody(vehicleCategory = VehicleCategory.PASSENGER, mileageKm = 87_000))
+        }
+
+        assertEquals(HttpStatusCode.OK, response.status)
+        val details = assertNotNull(repository.saved).details
+        assertEquals(VehicleCategory.PASSENGER, details.vehicleCategory)
+        assertEquals(87_000, details.mileageKm)
+        assertEquals(VehicleCategory.PASSENGER, assertNotNull(analysisService.input).details.vehicleCategory)
+    }
+
+    @Test
+    fun `analyze keeps vehicle category and mileage optional as null`() = testApplication {
+        val repository = RecordingRepository()
+        application {
+            module(
+                config = testConfig(),
+                repositoryOverride = repository,
+            )
+        }
+
+        // Серверный Json держит explicitNulls = true, поэтому frontend отдаёт
+        // ключи с null явно — они должны читаться как null, а не падать.
+        val response = client.post("/api/screenings/analyze") {
+            setBody(
+                multipartBody(
+                    detailsOverride = """
+                        {
+                          "insuranceType": "OSAGO",
+                          "insurer": "Страховая",
+                          "paidAmount": "125 000",
+                          "repairEstimate": "150 000",
+                          "vehicleMake": "Toyota",
+                          "vehicleModel": "Corolla",
+                          "vehicleYear": "2020",
+                          "franchise": "",
+                          "damages": ["Бампер"],
+                          "vehicleCategory": null,
+                          "mileageKm": null
+                        }
+                    """.trimIndent(),
+                ),
+            )
+        }
+
+        assertEquals(HttpStatusCode.OK, response.status)
+        val details = assertNotNull(repository.saved).details
+        assertNull(details.vehicleCategory)
+        assertNull(details.mileageKm)
+    }
+
+    @Test
+    fun `analyze rejects mileage outside the allowed range`() = testApplication {
+        val repository = RecordingRepository()
+        application {
+            module(
+                config = testConfig(),
+                repositoryOverride = repository,
+            )
+        }
+
+        val negative = client.post("/api/screenings/analyze") {
+            setBody(multipartBody(mileageKm = -1))
+        }
+        val tooLarge = client.post("/api/screenings/analyze") {
+            setBody(multipartBody(mileageKm = 1_000_001))
+        }
+
+        assertEquals(HttpStatusCode.BadRequest, negative.status)
+        assertTrue(negative.bodyAsText().contains("invalid_request"))
+        assertEquals(HttpStatusCode.BadRequest, tooLarge.status)
+        assertTrue(tooLarge.bodyAsText().contains("invalid_request"))
+        assertNull(repository.saved)
+    }
 }
 
 private class RecordingRepository : ScreeningRepository {
@@ -175,6 +263,9 @@ private fun multipartBody(
     paidAmount: String = "125 000",
     fileBytes: ByteArray? = null,
     answersOverride: String? = null,
+    detailsOverride: String? = null,
+    vehicleCategory: VehicleCategory? = null,
+    mileageKm: Int? = null,
 ): MultiPartFormDataContent {
     val json = Json { explicitNulls = false }
     val answers = listOf(
@@ -195,6 +286,8 @@ private fun multipartBody(
         vehicleYear = "2020",
         franchise = "",
         damages = listOf("Бампер"),
+        vehicleCategory = vehicleCategory,
+        mileageKm = mileageKm,
     )
     val attachments = if (fileBytes == null) {
         emptyList()
@@ -205,7 +298,7 @@ private fun multipartBody(
     return MultiPartFormDataContent(
         formData {
             append("answers", answersOverride ?: json.encodeToString(answers))
-            append("details", json.encodeToString(details))
+            append("details", detailsOverride ?: json.encodeToString(details))
             append("attachments", json.encodeToString(attachments))
             if (fileBytes != null) {
                 append(

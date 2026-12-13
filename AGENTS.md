@@ -37,7 +37,7 @@ shared/     пока не создан; общие контракты — тол
 |---|---|
 | `Application.kt` | `embeddedServer(Netty)`, Koin, ContentNegotiation, StatusPages, CORS, `GET /health` |
 | `config/AppConfig.kt` | настройки из env с дефолтами; локальные значения по умолчанию |
-| `model/ApiModels.kt` | DTO: `QuestionnaireFlow`, `SurveyAnswer`, `CaseDetails`, `ScreeningReport`, `AIAssessment`, enums `DocumentKind`/`ReportStatus` |
+| `model/ApiModels.kt` | DTO: `QuestionnaireFlow`, `SurveyAnswer`, `CaseDetails`, `ScreeningReport`, `AIAssessment`, enums `DocumentKind`/`ScreeningStatus`/`FindingSeverity`/`DamageStatus`/`VehicleCategory` |
 | `questionnaire/QuestionnaireService.kt` | загрузка графа из `resources/questionnaire.json`, валидация ответов |
 | `routing/ApiRoutes.kt` | `GET /api/questionnaire`, `POST /api/screenings/analyze` |
 | `screening/ScreeningMultipartParser.kt` | разбор multipart + валидация (лимиты, MIME, порядок файлов и метаданных) |
@@ -70,7 +70,7 @@ JSON-настройки: `ignoreUnknownKeys = false`, `explicitNulls = true`. Н
 | `data/questionnaire.ts` | локальная копия графа опроса (для работы без backend) |
 | `types.ts` | DTO, зеркало `model/ApiModels.kt` |
 | `components/Questionnaire.tsx` | renderer узлов `text | date | single_select | info`, восстановление прогресса, счётчик оставшихся вопросов |
-| `components/CaseDetailsForm.tsx` | форма данных ТС и сумм |
+| `components/CaseDetailsForm.tsx` | форма данных ТС и сумм: марка/модель/год, `select` категории ТС (10 значений приложения 4 к п. 46), пробег на дату ДТП, франшиза, повреждения |
 | `components/UploadStep.tsx` | drag&drop, автоклассификация типа файла, редактируемый `kind` |
 | `components/ReportView.tsx` | статус-блок, findings, секция AI-оценки, выгрузка в JSON, печать через браузер |
 
@@ -80,7 +80,7 @@ JSON-настройки: `ignoreUnknownKeys = false`, `explicitNulls = true`. Н
 
 ## Контракт frontend ↔ backend
 
-Граф опроса отдаёт backend; frontend его рендерит и не добавляет вопросов сам. Типы вложений совпадают: enum `DocumentKind` в Kotlin и union в TS (`accident-report`, `assessment`, `invoice`, `repair-order`, `policy`, `payment-document`, `vehicle-photos`, `other`).
+Граф опроса отдаёт backend; frontend его рендерит и не добавляет вопросов сам. Типы вложений совпадают: enum `DocumentKind` в Kotlin и union в TS (`insurance_calculation`, `inspection_act`, `policy`, `payment_confirmation`, `repair_estimate`, `repair_order`, `damage_photos`, `other`). Так же синхронно держатся `VehicleCategory` (enum Kotlin ↔ union TS, 10 категорий приложения 4 к п. 46): `SerialName` обязан совпадать со значением TS и с колонкой `vehicle_category` справочника — расхождение здесь молча подставит не ту группу ΔТ/ΔL.
 
 Известная дыра: `resources/questionnaire.json` и `data/questionnaire.ts` — две копии одного графа на 15 узлов, расходятся незаметно. Правки графа делать в обоих местах синхронно (или вынести в `shared/`) и проверять `resolveRoute()` в `api.ts` на несуществующие id узлов.
 
@@ -187,7 +187,9 @@ JSON-настройки: `ignoreUnknownKeys = false`, `explicitNulls = true`. Н
 - `AppConfig.fromEnvironment()` не маппит `maxFiles`, `maxFileBytes`, `maxRequestBytes` — только дефолты.
 - Нет `.dockerignore` (в образ попадают `build/`, `.git`, `.gradle`), нет CI, нет `shared/`.
 - `case_number` — первые 8 hex-символов UUID как PK: потенциальная коллизия.
-- Формуле износа нужны пробег и объём двигателя, а в `CaseDetails` их нет: без `mileageKm`, `engineDisplacementCc`, `vehicleCategory` калькулятор не сможет посчитать износ.
+- Для формулы износа п. 4.1 `CaseDetails` теперь несёт `vehicleCategory` (closed-словарь приложения 4 к п. 46, 10 значений, `SerialName` = колонка `vehicle_category`) и `mileageKm` (км на дату ДТП). Оба поля nullable: `explicitNulls = true` означает, что frontend обязан отдавать ключи с `null` явно (он и отдаёт), а пустое значение — это «неизвестно», а не «легковой по умолчанию».
+- **Объём двигателя для износа не нужен** — это структура 441-П; в 755-П приложение 4 группирует легковые по перечням марок (стр. 33–34), а два столбца приложения 8 (легковые/грузовые) относятся к п. 5.6 «стоимость годных остатков», не к износу. `engineDisplacementCc` в DTO не добавляем.
+- Что ещё держит расчёт: марка ТС — свободный текст, а ΔТ/ΔL выбираются по перечню марок (`group_key`), то есть нужен нормализатор «марка → группа»; при `mileageKm = null` подставить `Пр` можно только из приложения 7 (seed не перенесён); `vehicleYear` не валидируется как год, а износ требует срок эксплуатации; нормо-часы требуют площадь в кв. м (калибровка пиксель → м² по линейке); рубли требуют справочник РСА (гл. 6).
 
 ## Что читать дальше
 

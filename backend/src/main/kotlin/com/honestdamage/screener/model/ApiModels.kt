@@ -87,6 +87,47 @@ data class SurveyAnswer(
     val label: String,
 )
 
+/**
+ * Категория (вид) транспортного средства — closed-словарь приложения 4 к п. 46
+ * Положения ЦБ РФ № 755-П. Значения `SerialName` совпадают с колонкой
+ * `vehicle_category` таблицы `methodology_wear_coefficient`: калькулятор берёт
+ * оттуда ΔТ и ΔL для формулы износа п. 4.1, а по приложению 8 та же категория
+ * выбирает Кс для стоимости годных остатков (п. 5.6). Без категории износ
+ * считается как `null` с finding, а не «на глаз».
+ */
+@Serializable
+enum class VehicleCategory {
+    @SerialName("passenger")
+    PASSENGER,
+
+    @SerialName("truck")
+    TRUCK,
+
+    @SerialName("bus")
+    BUS,
+
+    @SerialName("trolleybus_tram")
+    TROLLEYBUS_TRAM,
+
+    @SerialName("trailer_truck")
+    TRAILER_TRUCK,
+
+    @SerialName("trailer_passenger")
+    TRAILER_PASSENGER,
+
+    @SerialName("motorcycle")
+    MOTORCYCLE,
+
+    @SerialName("moped")
+    MOPED,
+
+    @SerialName("special")
+    SPECIAL,
+
+    @SerialName("bicycle")
+    BICYCLE,
+}
+
 @Serializable
 data class CaseDetails(
     val insuranceType: InsuranceType,
@@ -98,6 +139,12 @@ data class CaseDetails(
     val vehicleYear: String,
     val franchise: String,
     val damages: List<String>,
+    // Категории (вид) ТС по приложению 4 к п. 46: без неё ΔТ и ΔL не выбираются.
+    val vehicleCategory: VehicleCategory? = null,
+    // Пробег ТС на дату ДТП в километрах (п. 26): `mileageKm` — значение из
+    // документа пользователя; при null калькулятор обязан взять Пр из
+    // приложения 7 (в seed ещё нет) либо отдать null с finding.
+    val mileageKm: Int? = null,
 )
 
 @Serializable
