@@ -191,6 +191,15 @@ data class AIDamageFinding(
     val part: String,
     val status: DamageStatus,
     val confidence: Double? = null,
+    // Вид повреждения — термин closed-словаря приложения 2, а не класс датасета
+    // (AGENTS.md). null, когда класса CV в словаре нет: подставлять похожий термин
+    // нельзя, позиция остаётся с нераспознанным видом.
+    val damageType: String? = null,
+    // Категория сложности этого термина из приложения 3, как напечатана в источнике
+    // («1–2» для вмятины). null, когда термина нет.
+    val complexityCategory: String? = null,
+    // Класс CV как есть (CarDD) — для аудита маппинга, не для вывода эксперту.
+    val damageClass: String? = null,
     val evidence: List<String>? = null,
 )
 
@@ -212,6 +221,14 @@ data class AIAssessment(
     val damageConfidence: Double? = null,
     val damageItems: List<AIDamageFinding>? = null,
     val repairCostEstimate: RepairCostEstimate? = null,
+    // Износ Н_из по формуле п. 4.1, проценты. Пока калькулятор не читает
+    // `methodology_*`, остаётся null — число «из примера» тут запрещено.
+    val wearPercent: Double? = null,
+    // Позиции, для которых ремонт по таблице нормо-часов не применим (площадь
+    // > 0,30 кв. м): замена, решение за экспертом. null — расчёт не выполнялся.
+    val partsToReplace: List<String>? = null,
+    // Дисклеймеры и пробелы, которые сервис вернул вместе с оценкой.
+    val notes: List<String>? = null,
     val model: String? = null,
 )
 

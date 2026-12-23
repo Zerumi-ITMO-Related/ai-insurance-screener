@@ -1,0 +1,17 @@
+# Зависимости инференс-сервиса (`ai/service/`). Среда — Python 3.12.
+#
+# Здесь нет ни torch, ни ultralytics: граф отдаётся ONNX Runtime, а постобработка
+# (`ai/infer/postprocess.py`) написана на numpy и OpenCV. Именно это отделяет
+# AGPL-код Ultralytics от инференса (AGENTS.md «выход ветки B в сервис — ONNX»).
+
+fastapi>=0.115
+uvicorn>=0.32
+numpy>=1.26
+# headless-сборка: в контейнере нет GUI, и обычная opencv-python тянет Qt.
+opencv-python-headless>=4.10
+pillow>=10
+onnxruntime>=1.19
+python-multipart>=0.0.9
+
+# Тесты контура связки (см. ai/service/tests/).
+pytest>=8
