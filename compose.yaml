@@ -1,0 +1,77 @@
+# Единый контур проекта: база, API, AI-сервис и фронтенд одним `docker compose up`.
+# Контексты сборки разные (backend/, frontend/, корень для AI), поэтому у каждого
+# сервиса свой .dockerignore в своём контексте.
+name: ai-insurance-screener
+
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-insurance_screener}
+      POSTGRES_USER: ${POSTGRES_USER:-screener}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me-local-only}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-screener} -d ${POSTGRES_DB:-insurance_screener}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    build: ./backend
+    environment:
+      DATABASE_URL: jdbc:postgresql://db:5432/${POSTGRES_DB:-insurance_screener}
+      DATABASE_USER: ${POSTGRES_USER:-screener}
+      DATABASE_PASSWORD: ${POSTGRES_PASSWORD:-change-me-local-only}
+      PORT: 8080
+      CORS_ALLOWED_HOSTS: ${CORS_ALLOWED_HOSTS:-localhost:5173,127.0.0.1:5173}
+      # HTTP-клиент к AI-сервису. Пустое значение = AI не подключён: отчёт
+      # остаётся placeholder'ом с явным finding, а не выдуманным числом.
+      AI_SERVICE_URL: ${AI_SERVICE_URL:-http://ai:8000}
+      AI_TIMEOUT_SECONDS: ${AI_TIMEOUT_SECONDS:-120}
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+      ai:
+        condition: service_started
+
+  ai:
+    build:
+      context: .
+      dockerfile: ai/Dockerfile
+    environment:
+      # Корень пакета ai/ внутри образа: от него читаются exports/*.
+      AI_PACKAGE_ROOT: /repo/ai
+      # На MacBook Air M1 инференс идёт в один процесс; CPU детерминирован,
+      # CoreML даёт drift между запусками (ai/runs/MODEL_CARD.md).
+      AI_ONNX_PROVIDERS: ${AI_ONNX_PROVIDERS:-CPUExecutionProvider}
+      AI_CV_CONF: ${AI_CV_CONF:-0.25}
+    ports:
+      - "127.0.0.1:8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=10)"]
+      interval: 30s
+      timeout: 15s
+      retries: 3
+      start_period: 90s
+
+  web:
+    build:
+      context: ./frontend
+      dockerfile: docker/Dockerfile
+      args:
+        # В Vite это подставляется на сборке, а не в рантайме: браузер должен
+        # попадать на опубликованный порт API.
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:8080}
+    ports:
+      - "127.0.0.1:5173:80"
+    depends_on:
+      - api
+
+volumes:
+  postgres-data:

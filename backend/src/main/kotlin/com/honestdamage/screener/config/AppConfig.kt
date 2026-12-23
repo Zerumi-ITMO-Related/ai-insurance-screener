@@ -9,6 +9,13 @@ data class AppConfig(
     val maxFiles: Int = 10,
     val maxFileBytes: Long = 20L * 1024 * 1024,
     val maxRequestBytes: Long = 100L * 1024 * 1024,
+    // HTTP-адрес AI-сервиса (`ai/service/app.py`), null = AI не подключён. Значение
+    // из `AI_SERVICE_URL`: backend обязан отдавать Unavailable с явной причиной, а не
+    // placeholder без ссылки.
+    val aiServiceUrl: String? = null,
+    // Инференс на M1 идёт в один процесс (AGENTS.md «Локальность моделей»), поэтому
+    // запрос к CV может занимать десятки секунд.
+    val aiTimeoutSeconds: Int = 120,
 ) {
     companion object {
         fun fromEnvironment(environment: Map<String, String> = System.getenv()): AppConfig =
