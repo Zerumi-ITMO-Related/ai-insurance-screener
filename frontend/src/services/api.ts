@@ -197,7 +197,12 @@ export async function analyzeCase(payload: ScreeningPayload): Promise<ScreeningR
   const formData = new FormData();
   formData.append('answers', JSON.stringify(payload.answers));
   formData.append('details', JSON.stringify(payload.details));
-  formData.append('attachments', JSON.stringify(payload.attachments.map((attachment) => ({ name: attachment.file.name, kind: attachment.kind }))));
+  formData.append(
+    'attachments',
+    // Ключ `ruler` обязателен и при пустом значении: `explicitNulls = true` на backend
+    // отклоняет отсутствующий ключ, а «не отмечено» — это не калибровка по умолчанию.
+    JSON.stringify(payload.attachments.map((attachment) => ({ name: attachment.file.name, kind: attachment.kind, ruler: attachment.ruler })))
+  );
   payload.attachments.forEach((attachment) => formData.append('files', attachment.file, attachment.file.name));
 
   let response: Response;

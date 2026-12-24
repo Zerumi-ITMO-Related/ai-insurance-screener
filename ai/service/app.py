@@ -19,12 +19,15 @@
 from __future__ import annotations
 
 import hashlib
+import json
+import math
 import os
 import threading
 import time
+from dataclasses import replace
 from pathlib import Path
 
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import JSONResponse
 
 from ai.infer.postprocess import (
@@ -417,8 +420,84 @@ def health() -> dict:
   }
 
 
+# Калибровка пиксель → м² по отметке масштабной линейки (приложение 1 к п. 46).
+# Потолки совпадают с backend (`ScreeningMultipartParser`): сервис не должен принимать
+# то, что бэкенд уже отвергает, и молча считать по нему площадь.
+MIN_RULER_CM = 1.0
+MAX_RULER_CM = 200.0
+MAX_RULER_PX = 20_000
+# Ниже 20 px «см на пиксель» берётся по нескольким пикселям: площадь маски становится
+# функцией одного неверного клика, а не измерения.
+MIN_RULER_PX = 20.0
+_RULER_FIELDS = ("lengthCm", "fromX", "fromY", "toX", "toY", "imageWidthPx", "imageHeightPx")
+
+
+def _ruler_cm_per_px(ruler_json: str | None, frame_size: tuple[int, int]):
+  """см на пиксель кадра по полю `ruler`; `(None, причина)` — когда применить нельзя.
+
+  Концы отмечены в пикселях исходного снимка, и `area_frame_px` измерен в том же
+  исходном кадре (`image.width`/`image.height` ответа), поэтому пересчёта в
+  letterbox-поле нет: калибровка либо относится к этому кадру, либо снимается.
+  Расхождение размеров — другой снимок или поворот по EXIF, которого cv2 не применяет;
+  «привести» коэффициентами значит выдумать площадь.
+  """
+  if ruler_json is None or not ruler_json.strip():
+    return None, None
+  try:
+    value = json.loads(ruler_json)
+  except ValueError:
+    return None, "поле ruler не является JSON"
+  if not isinstance(value, dict):
+    return None, "поле ruler — не объект"
+  missing = [name for name in _RULER_FIELDS if value.get(name) is None]
+  if missing:
+    return None, f"в ruler нет полей: {', '.join(missing)}"
+  try:
+    length_cm = float(value["lengthCm"])
+    from_x = float(value["fromX"])
+    from_y = float(value["fromY"])
+    to_x = float(value["toX"])
+    to_y = float(value["toY"])
+    width_px = int(value["imageWidthPx"])
+    height_px = int(value["imageHeightPx"])
+  except (TypeError, ValueError):
+    return None, "значения ruler не читаются как числа"
+  if not (MIN_RULER_CM <= length_cm <= MAX_RULER_CM):
+    return None, f"длина линейки {length_cm} см вне диапазона {MIN_RULER_CM}…{MAX_RULER_CM} см"
+  if width_px <= 0 or height_px > MAX_RULER_PX or height_px <= 0 or width_px > MAX_RULER_PX:
+    return None, f"размеры снимка в ruler вне диапазона: {width_px}×{height_px} px"
+  if width_px != frame_size[0] or height_px != frame_size[1]:
+    return None, (
+      f"размеры снимка в ruler {width_px}×{height_px} px не совпадают с кадром "
+      f"{frame_size[0]}×{frame_size[1]} px: отметка относится к другому снимку"
+    )
+  for name, coordinate, edge in (
+    ("fromX", from_x, width_px), ("toX", to_x, width_px),
+    ("fromY", from_y, height_px), ("toY", to_y, height_px),
+  ):
+    if not (0 <= coordinate <= edge):
+      return None, f"{name}={coordinate} вне кадра {width_px}×{height_px} px"
+  span_px = math.hypot(to_x - from_x, to_y - from_y)
+  if span_px < MIN_RULER_PX:
+    return None, (
+      f"отмечено только {span_px:.0f} px линейки — меньше {MIN_RULER_PX:.0f} px, "
+      "по такому отрезку см на пиксель не вычисляется"
+    )
+  return length_cm / span_px, None
+
+
+def _area_sqm(cm_per_px: float | None, area_frame_px):
+  """Площадь маски в кв. м; `None` без калибровки — пиксель без известного размера."""
+  if cm_per_px is None or area_frame_px is None or area_frame_px <= 0:
+    return None
+  return round(area_frame_px * cm_per_px * cm_per_px / 10000.0, 4)
+
+
 @app.post("/analyze")
-async def analyze(file: UploadFile = File(...)) -> JSONResponse:
+async def analyze(
+  file: UploadFile = File(...),
+  ruler: str | None = Form(None),
+) -> JSONResponse:
   """Один кадр → наблюдения CV. Нормо-часы и рубли не возвращаются никогда."""
   content_type = (file.content_type or "").lower()
   if content_type not in CV_ALLOWED_TYPES:
@@ -441,6 +520,7 @@ async def analyze(file: UploadFile = File(...)) -> JSONResponse:
     raise HTTPException(status_code=422,
                         detail={"code": "undecodable_image", "message": "кадр не декодирован"})
   frame_size = (int(image.shape[1]), int(image.shape[0]))
+  cm_per_px, ruler_problem = _ruler_cm_per_px(ruler, frame_size)
 
   reason = pipeline.unavailable_reason()
   if reason is not None:
@@ -451,11 +531,22 @@ async def analyze(file: UploadFile = File(...)) -> JSONResponse:
   observations = pipeline.run(image, frame_size)
   elapsed_ms = round((time.perf_counter() - started) * 1000, 1)
 
+  # Калибровка применяется здесь, а не в связке: связка знает только пиксели маски,
+  # а «см на пиксель» — свойство этого кадра и этого запроса. Без калибровки
+  # `area_sqm` остаётся `None` — пиксель без известного размера не превращается в метры.
+  if cm_per_px is not None:
+    observations = [
+      replace(observation, area_sqm=_area_sqm(cm_per_px, observation.area_frame_px))
+      for observation in observations
+    ]
+
   status = "ok" if observations else "no_damage"
   findings: list[str] = []
   if not observations:
     findings.append("детектор повреждений не нашёл ни одного объекта выше порога "
                     f"{CV_CONF} — это факт об изображении, а не отказ сервиса")
+  if ruler_problem is not None:
+    findings.append(f"линейка на снимке отмечена, но калибровка не применена: {ruler_problem}")
   for observation in observations:
     if observation.part_status != "assigned":
       findings.append(f"повреждение «{observation.damage_class}» не привязано к детали: "
@@ -474,7 +565,8 @@ async def analyze(file: UploadFile = File(...)) -> JSONResponse:
     "calculator": None,
     "calculator_blockers": [x for x in [
       pipeline.severity_gap(),
-      "площадь в кв. м не отдаётся: калибровки пиксель → м² по масштабной линейке нет",
+      None if cm_per_px is not None else
+        "площадь в кв. м не отдаётся: калибровки пиксель → м² по масштабной линейке нет",
       "справочника средней стоимости ЗЧ, материалов и нормо-часа (гл. 6, РСА) нет",
     ] if x is not None],
     "findings": findings,

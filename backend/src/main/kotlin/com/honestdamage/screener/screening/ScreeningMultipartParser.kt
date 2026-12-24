@@ -3,6 +3,7 @@ package com.honestdamage.screener.screening
 import com.honestdamage.screener.config.AppConfig
 import com.honestdamage.screener.model.AttachmentMetadata
 import com.honestdamage.screener.model.CaseDetails
+import com.honestdamage.screener.model.DocumentKind
 import com.honestdamage.screener.model.SurveyAnswer
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
@@ -21,6 +22,12 @@ private const val MAX_TEXT_LENGTH = 2_000
 // Потолка в методике нет; 1 000 000 км отсекает явные опечатки ввода, не отклоняя
 // реальные пробеги. Значение выше потолка → 400, а не «пренебрегаем».
 private const val MAX_MILEAGE_KM = 1_000_000
+// Калибровка по линейке: потолки отсекают опечатки ввода, а не реальные узловые снимки.
+// 200 см длиннее любой линейки, которую кладут вплотную к детали (приложение 1 к п. 46),
+// 20 000 px выше любого снимка с телефона.
+private const val MIN_RULER_CM = 1.0
+private const val MAX_RULER_CM = 200.0
+private const val MAX_IMAGE_PX = 20_000
 private val ALLOWED_MEDIA_TYPES = setOf(
     "application/pdf",
     "image/jpeg",
@@ -156,6 +163,7 @@ suspend fun parseScreeningMultipart(
     if (attachments.any { it.name.isBlank() || it.name.length > 255 }) {
         throw invalidRequest("Attachment names must contain 1 to 255 characters.")
     }
+    validateRulers(attachments)
     validateDetails(details)
 
     return ScreeningInput(
@@ -167,6 +175,7 @@ suspend fun parseScreeningMultipart(
                 kind = metadata.kind,
                 contentType = file.contentType,
                 bytes = file.bytes,
+                ruler = metadata.ruler,
             )
         },
     )
@@ -222,6 +231,44 @@ private fun validateDetails(details: CaseDetails) {
     details.mileageKm?.let { mileage ->
         if (mileage < 0 || mileage > MAX_MILEAGE_KM) {
             throw invalidRequest("Mileage must be a whole number of kilometres within 0..$MAX_MILEAGE_KM.")
+        }
+    }
+}
+
+/**
+ * Калибровка по масштабной линейке (приложение 1 к п. 46). Проверяется только ввод:
+ * применимость к кадру CV проверяет `RulerArea` там, где известны размеры кадра.
+ * Отклонение — 400, а не «молча игнорируем линейку»: отмеченная линейка, которую
+ * сервис не применил, читатель принимает за измерение.
+ */
+private fun validateRulers(attachments: List<AttachmentMetadata>) {
+    attachments.forEach { metadata ->
+        val ruler = metadata.ruler ?: return@forEach
+        if (metadata.kind != DocumentKind.DAMAGE_PHOTOS) {
+            throw invalidRequest("Ruler calibration is only accepted on damage photos.")
+        }
+        if (!ruler.lengthCm.isFinite() || ruler.lengthCm < MIN_RULER_CM || ruler.lengthCm > MAX_RULER_CM) {
+            throw invalidRequest("Ruler length must be a number of centimeters within $MIN_RULER_CM..$MAX_RULER_CM.")
+        }
+        if (ruler.imageWidthPx <= 0 || ruler.imageHeightPx <= 0 ||
+            ruler.imageWidthPx > MAX_IMAGE_PX || ruler.imageHeightPx > MAX_IMAGE_PX
+        ) {
+            throw invalidRequest("Ruler image dimensions must be whole pixels within 1..$MAX_IMAGE_PX.")
+        }
+        if (listOf(ruler.fromX, ruler.fromY, ruler.toX, ruler.toY).any { !it.isFinite() }) {
+            throw invalidRequest("Ruler endpoints must be finite numbers.")
+        }
+        if (ruler.fromX < 0 || ruler.fromX > ruler.imageWidthPx ||
+            ruler.fromY < 0 || ruler.fromY > ruler.imageHeightPx ||
+            ruler.toX < 0 || ruler.toX > ruler.imageWidthPx ||
+            ruler.toY < 0 || ruler.toY > ruler.imageHeightPx
+        ) {
+            throw invalidRequest("Ruler endpoints must lie inside the image.")
+        }
+        if (RulerArea.spanPx(ruler) < RulerArea.MIN_RULER_PX) {
+            throw invalidRequest(
+                "Ruler endpoints are too close: mark at least ${RulerArea.MIN_RULER_PX.toInt()} px of the ruler.",
+            )
         }
     }
 }

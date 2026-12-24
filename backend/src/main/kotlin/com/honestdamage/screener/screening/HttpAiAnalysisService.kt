@@ -2,6 +2,7 @@ package com.honestdamage.screener.screening
 
 import com.honestdamage.screener.model.DocumentKind
 import com.honestdamage.screener.model.FindingSeverity
+import com.honestdamage.screener.model.RulerCalibration
 import com.honestdamage.screener.model.ScreeningFinding
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
@@ -105,26 +106,39 @@ class HttpAiAnalysisService(
     }
 
     /**
-     * `POST /analyze` принимает одно поле `file` (`UploadFile` в FastAPI), поэтому часть
-     * собирается вручную: DSL `formData` кладёт `Content-Disposition` без `filename`, и
-     * FastAPI увидел бы обычное поле формы вместо загружаемого файла.
+     * `POST /analyze` принимает поле `file` (`UploadFile` в FastAPI) и необязательное
+     * текстовое поле `ruler` (JSON калибровки по линейке), поэтому части собираются
+     * вручную: DSL `formData` кладёт `Content-Disposition` без `filename`, и FastAPI
+     * увидел бы обычное поле формы вместо загружаемого файла.
+     *
+     * Калибровка уходит только вместе с тем снимком, к которому она отмечена, — иначе
+     * площадь одного кадра считалась бы по линейке другого.
      */
-    private fun multipartOf(attachment: UploadedAttachment): MultiPartFormDataContent =
-        MultiPartFormDataContent(
-            listOf<PartData>(
-                PartData.BinaryItem(
-                    provider = { Buffer().apply { write(attachment.bytes) } },
-                    dispose = { },
-                    partHeaders = Headers.build {
-                        append(
-                            HttpHeaders.ContentDisposition,
-                            "form-data; name=\"file\"; filename=\"${safeFileName(attachment.name)}\"",
-                        )
-                        append(HttpHeaders.ContentType, attachment.contentType)
-                    },
-                ),
+    private fun multipartOf(attachment: UploadedAttachment): MultiPartFormDataContent {
+        val parts = mutableListOf<PartData>(
+            PartData.BinaryItem(
+                provider = { Buffer().apply { write(attachment.bytes) } },
+                dispose = { },
+                partHeaders = Headers.build {
+                    append(
+                        HttpHeaders.ContentDisposition,
+                        "form-data; name=\"file\"; filename=\"${safeFileName(attachment.name)}\"",
+                    )
+                    append(HttpHeaders.ContentType, attachment.contentType)
+                },
             ),
         )
+        attachment.ruler?.let { ruler ->
+            parts += PartData.FormItem(
+                value = RULER_JSON.encodeToString(RulerCalibration.serializer(), ruler),
+                dispose = { },
+                partHeaders = Headers.build {
+                    append(HttpHeaders.ContentDisposition, "form-data; name=\"ruler\"")
+                },
+            )
+        }
+        return MultiPartFormDataContent(parts)
+    }
 
     /** Имя файла уходит в заголовок, поэтому кавычки и переводы строк из него вырезаются. */
     private fun safeFileName(name: String): String =
@@ -146,6 +160,11 @@ class HttpAiAnalysisService(
 private val AI_JSON = Json {
     ignoreUnknownKeys = true
     explicitNulls = false
+}
+
+/** Калибровка сериализуется в поле `ruler` числами — Python читает те же имена ключей. */
+private val RULER_JSON = Json {
+    explicitNulls = true
 }
 
 private fun UploadedAttachment.isImage(): Boolean = contentType.startsWith("image/")

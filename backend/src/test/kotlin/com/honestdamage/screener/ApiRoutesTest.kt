@@ -6,6 +6,7 @@ import com.honestdamage.screener.model.CaseDetails
 import com.honestdamage.screener.model.DocumentKind
 import com.honestdamage.screener.model.InsuranceType
 import com.honestdamage.screener.model.QuestionnaireFlow
+import com.honestdamage.screener.model.RulerCalibration
 import com.honestdamage.screener.model.ScreeningReport
 import com.honestdamage.screener.model.ScreeningStatus
 import com.honestdamage.screener.model.SurveyAnswer
@@ -243,6 +244,89 @@ class ApiRoutesTest {
     }
 
     @Test
+    fun `analyze passes the ruler calibration of a photo to the AI service`() = testApplication {
+        val analysisService = RecordingAnalysisService()
+        application {
+            module(
+                config = testConfig(),
+                aiAnalysisServiceOverride = analysisService,
+            )
+        }
+
+        // Калибровка живёт на вложении, а не в `details`: отметка относится к конкретному
+        // снимку, и калькулятор обязан получать её вместе с этим снимком.
+        val response = client.post("/api/screenings/analyze") {
+            setBody(
+                multipartBody(
+                    fileBytes = byteArrayOf(1, 2, 3),
+                    attachmentsOverride = """
+                        [
+                          {
+                            "name": "damage.jpg",
+                            "kind": "damage_photos",
+                            "ruler": {
+                              "lengthCm": 30,
+                              "fromX": 120,
+                              "fromY": 200,
+                              "toX": 128,
+                              "toY": 1040,
+                              "imageWidthPx": 1600,
+                              "imageHeightPx": 1200
+                            }
+                          }
+                        ]
+                    """.trimIndent(),
+                ),
+            )
+        }
+
+        assertEquals(HttpStatusCode.OK, response.status, response.bodyAsText())
+        val uploaded = assertNotNull(analysisService.input).attachments.single()
+        assertEquals(RulerCalibration(30.0, 120.0, 200.0, 128.0, 1040.0, 1600, 1200), uploaded.ruler)
+    }
+
+    @Test
+    fun `analyze rejects a ruler marked on a file that is not a photo`() = testApplication {
+        val repository = RecordingRepository()
+        application {
+            module(
+                config = testConfig(),
+                repositoryOverride = repository,
+            )
+        }
+
+        val response = client.post("/api/screenings/analyze") {
+            setBody(
+                multipartBody(
+                    fileBytes = byteArrayOf(1, 2, 3),
+                    fileContentType = ContentType.Application.Pdf.toString(),
+                    attachmentsOverride = """
+                        [
+                          {
+                            "name": "act.pdf",
+                            "kind": "inspection_act",
+                            "ruler": {
+                              "lengthCm": 30,
+                              "fromX": 1,
+                              "fromY": 1,
+                              "toX": 100,
+                              "toY": 1,
+                              "imageWidthPx": 1000,
+                              "imageHeightPx": 1000
+                            }
+                          }
+                        ]
+                    """.trimIndent(),
+                ),
+            )
+        }
+
+        assertEquals(HttpStatusCode.BadRequest, response.status)
+        assertTrue(response.bodyAsText().contains("invalid_request"))
+        assertNull(repository.saved)
+    }
+
+    @Test
     fun `analyze rejects mileage outside the allowed range`() = testApplication {
         val repository = RecordingRepository()
         application {
@@ -289,8 +373,10 @@ private fun testConfig() = AppConfig(corsAllowedHosts = listOf("localhost:5173")
 private fun multipartBody(
     paidAmount: String = "125 000",
     fileBytes: ByteArray? = null,
+    fileContentType: String = ContentType.Image.JPEG.toString(),
     answersOverride: String? = null,
     detailsOverride: String? = null,
+    attachmentsOverride: String? = null,
     vehicleCategory: VehicleCategory? = null,
     mileageKm: Int? = null,
 ): MultiPartFormDataContent {
@@ -316,23 +402,25 @@ private fun multipartBody(
         vehicleCategory = vehicleCategory,
         mileageKm = mileageKm,
     )
-    val attachments = if (fileBytes == null) {
-        emptyList()
-    } else {
-        listOf(AttachmentMetadata(name = "damage.jpg", kind = DocumentKind.DAMAGE_PHOTOS))
-    }
+    val attachments = attachmentsOverride ?: json.encodeToString(
+        if (fileBytes == null) {
+            emptyList()
+        } else {
+            listOf(AttachmentMetadata(name = "damage.jpg", kind = DocumentKind.DAMAGE_PHOTOS))
+        },
+    )
 
     return MultiPartFormDataContent(
         formData {
             append("answers", answersOverride ?: json.encodeToString(answers))
             append("details", detailsOverride ?: json.encodeToString(details))
-            append("attachments", json.encodeToString(attachments))
+            append("attachments", attachments)
             if (fileBytes != null) {
                 append(
                     "files",
                     fileBytes,
                     Headers.build {
-                        append(HttpHeaders.ContentType, ContentType.Image.JPEG.toString())
+                        append(HttpHeaders.ContentType, fileContentType)
                         append(
                             HttpHeaders.ContentDisposition,
                             ContentDisposition.File.withParameter(

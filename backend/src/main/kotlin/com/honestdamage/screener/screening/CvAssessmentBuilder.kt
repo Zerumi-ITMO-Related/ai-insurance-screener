@@ -9,6 +9,7 @@ import com.honestdamage.screener.model.FindingSeverity
 import com.honestdamage.screener.model.ScreeningFinding
 import java.math.BigDecimal
 import java.util.Locale
+import kotlin.math.roundToInt
 
 /** Снимок, который CV-сервис обработал, вместе с его ответом. */
 data class AnalyzedPhoto(val attachment: UploadedAttachment, val response: AiAnalyzeResponseWire)
@@ -102,6 +103,15 @@ object CvAssessmentBuilder {
             photo.response.observations.map { ObservationOnPhoto(it, photo) }
         }
         val photos = analyzed.size
+        // Калибровка считается один раз на снимок: позиция и строка evidence обязаны
+        // смотреть на одно и то же число см/px, а не вычислять его дважды.
+        val readings = analyzed.associateWith { photo ->
+            RulerArea.readingOf(
+                ruler = photo.attachment.ruler,
+                frameWidthPx = photo.response.image.width,
+                frameHeightPx = photo.response.image.height,
+            )
+        }
         val verdict = if (observations.isEmpty()) {
             "CV не нашёл повреждений на снимках ($photos)"
         } else {
@@ -124,7 +134,7 @@ object CvAssessmentBuilder {
                 // датасета: без неё позиция остаётся null, и нормо-час не выбирается.
                 complexityCategory = complexityCategoryOf(observation)?.toString(),
                 damageClass = observation.damageClass,
-                evidence = evidenceOf(onPhoto),
+                evidence = evidenceOf(onPhoto, readings.getValue(onPhoto.photo)),
             )
         }
 
@@ -138,10 +148,12 @@ object CvAssessmentBuilder {
                 // Категория сложности — то же измерение, что и в позиции отчёта: площадь
                 // и категория берутся из одной позиции, а не вычисляются дважды.
                 complexityCategory = complexityCategoryOf(observation),
-                // Площадь в м² — null до калибровки по масштабной линейке. `toString()`
-                // обязателен: BigDecimal(Double) берёт двоичное значение двоичного числа
-                // и 0,30 превращает в 0.2999999999999999944, что сдвигает границу 0,30.
-                areaSqm = observation.areaSqm?.let { BigDecimal(it.toString()) },
+                // Площадь в м²: CV-сервис её не отдаёт (`area_sqm` всегда null), поэтому она
+                // считается из площади маски в px кадра и калибровки по отмеченной линейке
+                // (приложение 1 к п. 46). Без отметки — null: калькулятор по позиции отдаёт
+                // finding, а не нормо-час «на глаз».
+                areaSqm = observation.areaSqm?.let { BigDecimal(it.toString()) }
+                    ?: RulerArea.areaSqm(readings.getValue(onPhoto.photo), observation.areaFramePx),
                 damageClass = observation.damageClass,
             )
         }
@@ -179,12 +191,12 @@ object CvAssessmentBuilder {
                 partsToReplace = null,
                 notes = notes,
             ),
-            findings = buildFindings(analyzed, observations, skippedFiles, documentKinds),
+            findings = buildFindings(analyzed, observations, skippedFiles, documentKinds, readings),
             positions = positions,
         )
     }
 
-    private fun evidenceOf(onPhoto: ObservationOnPhoto): List<String> {
+    private fun evidenceOf(onPhoto: ObservationOnPhoto, reading: RulerReading?): List<String> {
         val observation = onPhoto.observation
         val image = onPhoto.photo.response.image
 
@@ -218,18 +230,42 @@ object CvAssessmentBuilder {
             binding,
             severityLine(observation),
             "площадь в кадре: ${observation.areaFramePx} px (${decimal(observation.frameRatio)} доли кадра); " +
-                "площадь в м² не отдаётся — калибровки пиксель → м² по масштабной линейке (приложение 1) нет",
+                areaLine(observation, reading),
             "снимок «${onPhoto.photo.attachment.name}» ${image.width}×${image.height} px, " +
                 "бокс ${decimal(observation.box.x)},${decimal(observation.box.y)} " +
                 "${decimal(observation.box.w)}×${decimal(observation.box.h)}",
         )
     }
 
+    /**
+     * Строка площади. Квадратные метры берутся только из измеренной калибровки: без
+     * отметки линейки формулировка остаётся прежней («не отдаётся»), отмеченная и
+     * неприменимая линейка называет причину, и ни в одном случае число не выдумывается.
+     */
+    private fun areaLine(observation: AiObservationWire, reading: RulerReading?): String =
+        when (reading) {
+            is RulerReading.Calibrated -> {
+                val squareMeters = RulerArea.areaSqm(reading, observation.areaFramePx)
+                if (squareMeters == null) {
+                    "площадь в м² не вычисляется: маска повреждения в кадре 0 px"
+                } else {
+                    "площадь в м²: ${squareMeters.toPlainString()} по калибровке " +
+                        "${String.format(Locale.ROOT, "%.4f", reading.cmPerFramePx)} см/px " +
+                        "(линейка ${reading.rulerPxInFrame.roundToInt()} px кадра, приложение 1 к п. 46)"
+                }
+            }
+            is RulerReading.Unusable -> "площадь в м² не применена: ${reading.reason}"
+            null ->
+                "площадь в м² не отдаётся — калибровки пиксель → м² по масштабной линейке " +
+                    "(приложение 1 к п. 46) на этом снимке нет"
+        }
+
     private fun buildFindings(
         analyzed: List<AnalyzedPhoto>,
         observations: List<ObservationOnPhoto>,
         skippedFiles: List<UploadedAttachment>,
         documentKinds: List<DocumentKind>,
+        readings: Map<AnalyzedPhoto, RulerReading?>,
     ): List<ScreeningFinding> {
         val findings = mutableListOf<ScreeningFinding>()
 
@@ -258,6 +294,19 @@ object CvAssessmentBuilder {
                     severity = FindingSeverity.MEDIUM,
                 )
             }
+
+        // Отмеченная линейка, которую нельзя применить: finding обязателен — без него
+        // отметка на снимке читается как измерение, а площади в м² у позиции нет.
+        analyzed.forEachIndexed { index, photo ->
+            val unusable = readings[photo] as? RulerReading.Unusable ?: return@forEachIndexed
+            findings += ScreeningFinding(
+                id = "cv-ruler-unusable-${index + 1}",
+                title = "Линейка отмечена, но калибровка не применена",
+                description = "снимок «${photo.attachment.name}»: ${unusable.reason}. " +
+                    "Площадь в м² по этому снимку не вычисляется, поэтому нормо-час по позиции не берётся.",
+                severity = FindingSeverity.MEDIUM,
+            )
+        }
 
         // Категория сложности — второе из двух чисел, по которым берётся нормо-час
         // (строка приложения 3 = площадь × категория). Группировка по причине, а не по

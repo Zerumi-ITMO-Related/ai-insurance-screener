@@ -157,6 +157,28 @@ data class CaseDetails(
 data class AttachmentMetadata(
     val name: String,
     val kind: DocumentKind,
+    // Калибровка пиксель → м² по масштабной линейке (приложение 1 к п. 46: узловые снимки
+    // с вертикальной линейкой вплотную к детали). Без неё маска остаётся пикселями, а
+    // нормо-час приложения 3 требует площадь в кв. м, поэтому позиция не считается.
+    val ruler: RulerCalibration? = null,
+)
+
+/**
+ * Отметка концов масштабной линейки на снимке. Координаты — в пикселях **исходного**
+ * снимка (frontend пересчитывает их из экранного масштаба через `naturalWidth`), а не
+ * в уменьшенном кадре модели: CV-сервис возвращает размеры своего кадра, и бэкенд
+ * пересчитывает калибровку в него по отношению ширины.
+ */
+@Serializable
+data class RulerCalibration(
+    /** Длина линейки в сантиметрах, как она напечатана на ней или указана экспертом. */
+    val lengthCm: Double,
+    val fromX: Double,
+    val fromY: Double,
+    val toX: Double,
+    val toY: Double,
+    val imageWidthPx: Int,
+    val imageHeightPx: Int,
 )
 
 @Serializable

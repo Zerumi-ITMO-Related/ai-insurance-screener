@@ -75,10 +75,28 @@ export type CaseDetails = {
   mileageKm: number | null;
 };
 
+/**
+ * Отметка масштабной линейки на снимке: концы отрезка известной длины в пикселях
+ * исходного снимка. Зеркало `RulerCalibration` из `ApiModels.kt`. Координаты — в пикселях
+ * `naturalWidth`/`naturalHeight`, а не в размерах показа: бэкенд сверяет их с кадром
+ * CV-сервиса и при расхождении калибровку снимает.
+ */
+export type RulerCalibration = {
+  lengthCm: number;
+  fromX: number;
+  fromY: number;
+  toX: number;
+  toY: number;
+  imageWidthPx: number;
+  imageHeightPx: number;
+};
+
 export type Attachment = {
   id: string;
   file: File;
   kind: DocumentKind;
+  /** Калибровка пиксель → м²; `null` — линейку не отмечали, площадь в м² не вычисляется. */
+  ruler: RulerCalibration | null;
 };
 
 export type ScreeningPayload = {

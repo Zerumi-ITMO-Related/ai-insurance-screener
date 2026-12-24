@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, FileText, Image as ImageIcon, UploadCloud, X, CheckCircle2, AlertCircle } from 'lucide-react';
+import { ArrowLeft, ArrowRight, FileText, Image as ImageIcon, Ruler, UploadCloud, X, CheckCircle2, AlertCircle } from 'lucide-react';
 import type { Attachment, DocumentKind } from '../types';
+import { RulerPicker } from './RulerPicker';
 
 type Props = {
   attachments: Attachment[];
@@ -38,6 +39,8 @@ export function UploadStep({ attachments, onBack, onChange, onAnalyze }: Props) 
   const inputRef = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
   const [error, setError] = useState('');
+  // Снимок, для которого открыта отметка линейки (id вложения), либо null.
+  const [rulerTarget, setRulerTarget] = useState<string | null>(null);
 
   const addFiles = useCallback((files: FileList | File[]) => {
     const incoming = Array.from(files);
@@ -49,12 +52,20 @@ export function UploadStep({ attachments, onBack, onChange, onAnalyze }: Props) 
     });
     if (valid.length) {
       setError('');
-      onChange([...attachments, ...valid.map((file) => ({ id: crypto.randomUUID(), file, kind: defaultKind(file) }))]);
+      onChange([...attachments, ...valid.map((file) => ({ id: crypto.randomUUID(), file, kind: defaultKind(file), ruler: null }))]);
     }
   }, [attachments, onChange]);
 
   function updateKind(id: string, kind: DocumentKind) {
-    onChange(attachments.map((item) => item.id === id ? { ...item, kind } : item));
+    // Линейка имеет смысл только на фото повреждений: на другом типе backend её отклоняет,
+    // поэтому отметка снимается вместе со сменой типа, а не доживает до ошибки 400.
+    onChange(attachments.map((item) =>
+      item.id === id ? { ...item, kind, ruler: kind === 'damage_photos' ? item.ruler : null } : item
+    ));
+  }
+
+  function saveRuler(id: string, ruler: Attachment['ruler']) {
+    onChange(attachments.map((item) => (item.id === id ? { ...item, ruler } : item)));
   }
 
   function remove(id: string) {
@@ -63,6 +74,7 @@ export function UploadStep({ attachments, onBack, onChange, onAnalyze }: Props) 
 
   const imageCount = attachments.filter((item) => item.file.type.startsWith('image/')).length;
   const docCount = attachments.length - imageCount;
+  const rulerAttachment = rulerTarget ? attachments.find((item) => item.id === rulerTarget) ?? null : null;
 
   return (
     <div className="content-wrap">
@@ -117,6 +129,16 @@ export function UploadStep({ attachments, onBack, onChange, onAnalyze }: Props) 
                         {kinds.map((kind) => <option key={kind.value} value={kind.value}>{kind.label}</option>)}
                       </select>
                     </label>
+                    {isImage && attachment.kind === 'damage_photos' && (
+                      <button
+                        className={`ruler-tag ${attachment.ruler ? 'is-set' : ''}`}
+                        onClick={() => setRulerTarget(attachment.id)}
+                        title={attachment.ruler ? 'Отметка линейки сохранена' : 'Отметить линейку: без неё площадь в м² не вычисляется'}
+                      >
+                        <Ruler size={14} />
+                        {attachment.ruler ? `${attachment.ruler.lengthCm} см` : 'линейка'}
+                      </button>
+                    )}
                     <button className="icon-button" onClick={() => remove(attachment.id)} aria-label={`Удалить ${attachment.file.name}`}><X size={17} /></button>
                   </div>
                 );
@@ -150,6 +172,14 @@ export function UploadStep({ attachments, onBack, onChange, onAnalyze }: Props) 
           <div className="notice notice-neutral"><strong>Персональные данные</strong><p>Перед загрузкой можно закрыть паспортные данные, адреса и другие сведения, не относящиеся к страховому случаю.</p></div>
         </aside>
       </div>
+      {rulerAttachment && (
+        <RulerPicker
+          file={rulerAttachment.file}
+          value={rulerAttachment.ruler}
+          onSave={(ruler) => saveRuler(rulerAttachment.id, ruler)}
+          onClose={() => setRulerTarget(null)}
+        />
+      )}
     </div>
   );
 }
