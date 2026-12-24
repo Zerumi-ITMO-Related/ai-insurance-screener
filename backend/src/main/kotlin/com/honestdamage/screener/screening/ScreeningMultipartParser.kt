@@ -101,9 +101,18 @@ suspend fun parseScreeningMultipart(
                             throw payloadTooLarge("Each file exceeds the configured per-file limit.")
                         }
                         ByteArray(size.toInt()).also { fileBytes ->
-                            val bytesRead = content.readAtMostTo(fileBytes, 0, fileBytes.size)
-                            if (bytesRead.toLong() != size) {
-                                throw IllegalStateException("Could not read the complete uploaded file.")
+                            // readAtMostTo заполняет не более одного сегмента буфера: на файле
+                            // в несколько сегментов один вызов отдаёт часть байт, и файл
+                            // считался бы обрезанным. Дочитываем до конца, а не надеемся на один вызов.
+                            var offset = 0
+                            while (offset < fileBytes.size) {
+                                val bytesRead = content.readAtMostTo(fileBytes, offset, fileBytes.size)
+                                if (bytesRead <= 0) {
+                                    throw IllegalStateException(
+                                        "Could not read the complete uploaded file: expected $size bytes, read $offset.",
+                                    )
+                                }
+                                offset += bytesRead
                             }
                         }
                     } finally {
