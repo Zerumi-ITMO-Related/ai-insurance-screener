@@ -194,7 +194,11 @@ object CvAssessmentBuilder {
                 "перекрытие ${observation.overlapPx} px (IoU ${decimal(observation.iou)}; " +
                 "правило связки damage × part: доля > 0,5)"
         } else {
-            "привязка к детали: не выполнена — ${unresolvedReasonOf(observation)}"
+            // Число остаётся даже при неудачной привязке: читатель обязан видеть, насколько
+            // measurement не дошёл до порога, а не только название причины.
+            "привязка к детали: не выполнена — ${unresolvedReasonOf(observation)}; " +
+                "измеренная доля маски повреждения на деталь ${decimal(observation.containment)} " +
+                "(правило связки: доля > 0,5), IoU ${decimal(observation.iou)}"
         }
 
         return listOf(
@@ -254,11 +258,13 @@ object CvAssessmentBuilder {
 
         val blockers = analyzed.flatMap { it.response.calculatorBlockers }.distinct()
         findings += ScreeningFinding(
-            id = "calculator-blocked",
-            title = "Стоимость ремонта не рассчитана",
-            description = "Калькулятор по единой методике (этап [8]) не подключён, поэтому расхождений сумм в " +
-                "отчёте нет: выплата и оценка ремонта — числа, введённые пользователем." +
-                (if (blockers.isEmpty()) "" else " Блокировки сервиса: ${blockers.joinToString("; ")}."),
+            id = "calculator-no-prices",
+            title = "Стоимость ремонта в рублях не рассчитана",
+            description = "Калькулятор единой методики (этап [8]) считает нормо-часы, износ и путь «замена» " +
+                "по справочнику `methodology_*`, но рублей в отчёте нет: справочника средней стоимости ЗЧ, " +
+                "материалов и нормо-часа (гл. 6, ведёт РСА) в репозитории нет. Выплата и оценка ремонта — " +
+                "числа, введённые пользователем." +
+                (if (blockers.isEmpty()) "" else " Блокировки CV-сервиса: ${blockers.joinToString("; ")}."),
             severity = FindingSeverity.INFO,
         )
 

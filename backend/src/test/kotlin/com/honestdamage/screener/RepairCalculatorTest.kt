@@ -52,8 +52,8 @@ class RepairCalculatorTest {
         ),
         wearRule = wearRule,
         damageTerms = listOf(
-            DamageTermRow(1, "вмятина кузовной детали", "категории 1–2", "приложение 2"),
-            DamageTermRow(2, "риска", "категория 1", "приложение 2"),
+            DamageTermRow(1, "Вмятина", "категории 1–2", "приложение 2"),
+            DamageTermRow(2, "Риска", "категория 1", "приложение 2"),
         ),
         complexityCategories = listOf(
             ComplexityCategoryRow(1, "повреждения без нарушения геометрии", "приложение 3"),
@@ -132,7 +132,7 @@ class RepairCalculatorTest {
 
     private fun position(
         part: String? = "капот",
-        damageTerm: String? = "вмятина кузовной детали",
+        damageTerm: String? = "Вмятина",
         complexityCategory: Int? = 1,
         areaSqm: BigDecimal? = BigDecimal("0.05"),
         damageClass: String? = "dent",
