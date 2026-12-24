@@ -17,7 +17,7 @@ RTX 5070 Ti. MacBook Air M1 для обучения не используетс�
 | part detector (carparts-seg, сегментация) | обучен и выгружен в ONNX, лежит в `ai/weights/parts.pt` и `ai/exports/parts.onnx` — не переобучается |
 | damage detector в боксах | прогон закрыт: маски не давали, а калькулятору нужна площадь. ONNX остались как эталон сравнения |
 | damage detector с масками (`--seg`) | **то, ради чего сейчас запускают пакет** |
-| severity classifier | не запускалась: метки — категории сложности приложения 3, справочника методики нет |
+| severity classifier | не запускалась: датасета с graded-классами (`minor-*`/`moderate-*`) на боксе нет. Метки теперь есть — справочник приложения 3 перенесён в seed и сверен человеком (`V4` + `V9`: категории 1/2/3 и нормо-часы), так что R4 осмыслен; карта классов остаётся provisional, прогон требует `--confirm-provisional-map` |
 
 `run_all` по умолчанию делает именно damage-сегментацию: `--stages r0,data,r1,r2,r5`
 (R2 = `train_damage.py --seg`). Part-детектор и severity в рутине не числятся;
@@ -48,6 +48,7 @@ RTX 5070 Ti. MacBook Air M1 для обучения не используетс�
 | `run_all.ps1` | Windows: проверка драйвера/WSL, `.wslconfig`, клон, запуск `run_all.sh` — всё в одну команду |
 | `run_all.sh` | WSL: R0 → CarDD-полигоны → smoke → R2 damage-seg → R5 (мерки) → R6 (мерка предсказанных масок), лог в `ai/runs/logs/`; флаги `--stages`, `--fresh`, `--pack` |
 | `collect_artifacts.sh` | инвентаризация результатов прогона; `--pack` собирает модели и отчёты в tar для возврата на Mac, `--pack --no-weights` — только отчёты (прогон мерок не обучает модели) |
+| `inventory_data.py` | инвентаризация **данных** (только чтение): что лежит в `ai/data/`, сколько изображений и меток, полигоны или боксы, какие классы и покрыты ли они severity-картой, есть ли CarDD в HF-кеше → `ai/runs/box-data-inventory.json`. Нужен, когда состояние бокса неизвестно, а скачивать заново нельзя |
 | `wslconfig.example` | `.wslconfig` хоста: 24 ГБ памяти WSL, иначе лимит 16 ГБ при 32 ГБ RAM |
 | `requirements.txt` | зависимости, cu128-индекс прописан в файле |
 | `verify_env.py` | R0: CUDA/архитектура sm_120, VRAM, RAM, диск, smoke-forward → `ai/runs/env.json` |
