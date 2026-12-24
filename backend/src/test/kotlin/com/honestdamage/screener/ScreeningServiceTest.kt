@@ -38,6 +38,7 @@ import java.time.LocalDate
 import java.time.ZoneOffset
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -252,6 +253,39 @@ class ScreeningServiceTest {
         assertTrue(report.explanation.contains("Расчёт по единой методике (этап [8]) выполнен"))
         // Дисклеймер AI-сервиса не теряется при сборке отчёта.
         assertTrue((ai.notes ?: emptyList()).any { it.contains("требует проверки экспертом") })
+    }
+
+    @Test
+    fun площадьИзмеренаПричинаНазываетSeverityАНеПлощадь(): Unit = runBlocking {
+        // Калибровка пиксель → м² получена, категории сложности нет. Отчёт не вправе
+        // утверждать, что площадь не измерена: ложная блокировка отправляет читателя
+        // искать дефект снимков вместо severity-классификатора.
+        val result = AiAnalysisResult.Complete(
+            assessment = assessment(),
+            findings = emptyList(),
+            positions = listOf(position(complexityCategory = null, areaSqm = BigDecimal("0.0205"))),
+        )
+        val (service, _) = service(FixedAi(result), FakeMethodology(snapshot()))
+
+        val report = service.analyze(input())
+
+        assertTrue(report.explanation.contains("категория сложности не измерена"))
+        assertFalse(report.explanation.contains("площадь в м² не измерены"))
+    }
+
+    @Test
+    fun путьЗаменаПопадаетВПричинуОтсутствияНормочасов(): Unit = runBlocking {
+        val result = AiAnalysisResult.Complete(
+            assessment = assessment(),
+            findings = emptyList(),
+            positions = listOf(position(areaSqm = BigDecimal("0.40"))),
+        )
+        val (service, _) = service(FixedAi(result), FakeMethodology(snapshot()))
+
+        val report = service.analyze(input())
+
+        assertTrue(report.explanation.contains("путь «замена»"))
+        assertFalse(report.explanation.contains("категория сложности не измерена"))
     }
 
     @Test

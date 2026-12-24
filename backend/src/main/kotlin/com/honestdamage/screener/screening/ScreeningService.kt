@@ -262,13 +262,33 @@ class ScreeningService(
             "Расчёт по единой методике (этап [8]) не выполнен: справочник `methodology_*` не прочитан."
         } else {
             "Расчёт по единой методике (этап [8]) выполнен по редакции «${calculation.editionLabel}». " +
-                "Нормо-часы: ${calculation.totalNormHours ?: "не выбраны — категория сложности и площадь в м² не измерены"}. " +
+                "Нормо-часы: ${calculation.totalNormHours ?: "не выбраны — ${uncalculatedReasonsOf(calculation)}"}. " +
                 "Износ: ${calculation.wear.percent?.let { "$it%" } ?: "не рассчитан"}."
         }
         return methodology + " Стоимости в рублях в отчёте нет: нормо-час — это не деньги, а справочник " +
             "средней стоимости ЗЧ, материалов и нормо-часа (гл. 6, ведёт РСА) в репозитории отсутствует. " +
             "Разница — арифметика двух сумм, введённых пользователем, а не заключение о недоплате. " +
             "Оценка ориентировочная и требует сверки экспертом."
+    }
+
+    /**
+     * Причина «нормо-часы не выбраны» обязана называть то измерение, которого
+     * действительно нет. С калибровкой пиксель → м² по отрезку известной длины площадь
+     * уже приходит из CV, и прежняя формулировка («категория сложности и площадь в м²
+     * не измерены») утверждала блокировку, которой нет: читатель искал бы дефект снимков
+     * вместо severity-классификатора. Тексты берутся из исходов самих позиций, поэтому
+     * в отчёте не может остаться причина, которую калькулятор не выдавал.
+     */
+    private fun uncalculatedReasonsOf(calculation: CalculationResult): String {
+        val reasons = calculation.positions
+            .mapNotNull { (it.outcome as? PositionOutcome.NotCalculated)?.reason }
+            .distinct()
+        val replacements = calculation.positions.count { it.outcome is PositionOutcome.Replacement }
+        val parts = reasons.toMutableList()
+        if (replacements > 0) {
+            parts += "часть позиций выше предела приложения 3 — путь «замена», ремонтных нормо-часов в методике нет"
+        }
+        return parts.joinToString("; ").ifBlank { "ни одна позиция не посчитана по методике" }
     }
 
     /**
