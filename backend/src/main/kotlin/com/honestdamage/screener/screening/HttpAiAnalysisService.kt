@@ -6,14 +6,15 @@ import com.honestdamage.screener.model.ScreeningFinding
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
 import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.request.forms.MultiPartFormDataContent
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
-import io.ktor.http.ContentType
-import io.ktor.http.contentType
-import io.ktor.http.content.MultiPartFormDataContent
-import io.ktor.http.formData
+import io.ktor.http.Headers
+import io.ktor.http.HttpHeaders
+import io.ktor.http.content.PartData
+import kotlinx.io.Buffer
 import kotlinx.serialization.json.Json
 import java.util.concurrent.TimeUnit
 
@@ -66,7 +67,7 @@ class HttpAiAnalysisService(
             analyzed = analyzed,
             skippedFiles = skipped,
             documentKinds = input.attachments
-                .filter { it.kind != com.honestdamage.screener.model.DocumentKind.DAMAGE_PHOTOS }
+                .filter { it.kind != DocumentKind.DAMAGE_PHOTOS }
                 .map { it.kind }
                 .distinct(),
         )
@@ -85,19 +86,7 @@ class HttpAiAnalysisService(
     private suspend fun analyzeOne(attachment: UploadedAttachment): AiAnalyzeResponseWire {
         val response: HttpResponse = try {
             client.post(endpoint) {
-                contentType(ContentType.MultiPart.FormData)
-                setBody(
-                    MultiPartFormDataContent(
-                        formData {
-                            append(
-                                "file",
-                                attachment.bytes,
-                                headersOf(ContentType.parse(attachment.contentType)),
-                                name = attachment.name,
-                            )
-                        },
-                    ),
-                )
+                setBody(multipartOf(attachment))
             }
         } catch (error: Exception) {
             throw AiCallException("запрос к $endpoint не выполнен: ${error.message ?: error::class.simpleName}")
@@ -114,6 +103,32 @@ class HttpAiAnalysisService(
             throw AiCallException("ответ сервиса не декодирован как AiAnalyzeResponseWire: ${error.message}")
         }
     }
+
+    /**
+     * `POST /analyze` принимает одно поле `file` (`UploadFile` в FastAPI), поэтому часть
+     * собирается вручную: DSL `formData` кладёт `Content-Disposition` без `filename`, и
+     * FastAPI увидел бы обычное поле формы вместо загружаемого файла.
+     */
+    private fun multipartOf(attachment: UploadedAttachment): MultiPartFormDataContent =
+        MultiPartFormDataContent(
+            listOf<PartData>(
+                PartData.BinaryItem(
+                    provider = { Buffer().apply { write(attachment.bytes) } },
+                    dispose = { },
+                    partHeaders = Headers.build {
+                        append(
+                            HttpHeaders.ContentDisposition,
+                            "form-data; name=\"file\"; filename=\"${safeFileName(attachment.name)}\"",
+                        )
+                        append(HttpHeaders.ContentType, attachment.contentType)
+                    },
+                ),
+            ),
+        )
+
+    /** Имя файла уходит в заголовок, поэтому кавычки и переводы строк из него вырезаются. */
+    private fun safeFileName(name: String): String =
+        name.replace(Regex("[\"\\r\\n]"), "_").ifBlank { "image" }
 
     /** Envelope FastAPI `{detail: {code, message}}`; у 422 `detail` — список, он берётся как текст. */
     private fun errorReasonOf(body: String): String {

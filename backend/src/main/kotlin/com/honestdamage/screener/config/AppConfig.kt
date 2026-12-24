@@ -30,6 +30,10 @@ data class AppConfig(
                     ?.map(String::trim)
                     ?.filter(String::isNotEmpty)
                     ?: listOf("localhost:5173", "127.0.0.1:5173"),
+                // Пустая строка — это «не подключено», а не «адрес пустой»: backend обязан
+                // отдать Unavailable, а не падать на запросе к пустому URL.
+                aiServiceUrl = environment["AI_SERVICE_URL"]?.trim()?.takeIf { it.isNotEmpty() },
+                aiTimeoutSeconds = environment["AI_TIMEOUT_SECONDS"]?.toIntOrNull() ?: 120,
             )
     }
 }

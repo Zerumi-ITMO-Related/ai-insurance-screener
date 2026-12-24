@@ -16,9 +16,6 @@ import kotlinx.serialization.json.Json
 import org.koin.core.module.Module
 import org.koin.dsl.module
 
-/** Причина, с которой отчёт остаётся честным, когда AI-сервис не настроен. */
-const val AI_NOT_CONFIGURED_REASON = "AI-анализ не подключён"
-
 /**
  * Один экран — один модуль Koin (`CONTRIBUTING.md`), без `startKoin` внутри модуля.
  *
@@ -44,12 +41,10 @@ fun backendModule(
         repositoryOverride ?: PostgresScreeningRepository(get(), get())
     }
     single<AiAnalysisService> {
-        aiAnalysisServiceOverride ?: if (config.aiServiceUrl.isBlank()) {
-            NotConfiguredAiAnalysisService(AI_NOT_CONFIGURED_REASON)
-        } else {
-            HttpAiAnalysisService(config.aiServiceUrl, config.aiTimeoutMs)
-        }
+        aiAnalysisServiceOverride
+            ?: config.aiServiceUrl?.let { HttpAiAnalysisService(it, config.aiTimeoutSeconds) }
+            ?: NotConfiguredAiAnalysisService()
     }
     single<CaseNumberGenerator> { UUIDCaseNumberGenerator() }
-    single { ScreeningService(get(), get(), get(), get()) }
+    single { ScreeningService(get(), get(), get()) }
 }

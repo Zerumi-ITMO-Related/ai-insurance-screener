@@ -14,7 +14,6 @@ internal fun vehicleLabel(details: CaseDetails): String {
     val parts = listOfNotNull(
         details.vehicleMake.takeIf { it.isNotBlank() },
         details.vehicleModel.takeIf { it.isNotBlank() },
-        details.vehicleYear.takeIf { it.isNotBlank() },
     )
     return parts.joinToString(" ").ifBlank { "Автомобиль не указан" }
 }
