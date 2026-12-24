@@ -55,6 +55,10 @@ export function ReportView({ report, answers, details, onBack, onRestart }: Prop
   const hasRepairEstimate = availableRepairEstimate !== null;
   const confidence = aiAssessment?.damageConfidence;
   const hasConfidence = typeof confidence === 'number' && Number.isFinite(confidence) && confidence >= 0 && confidence <= 1;
+  const wearPercent = aiAssessment?.wearPercent;
+  const hasWearPercent = typeof wearPercent === 'number' && Number.isFinite(wearPercent) && wearPercent >= 0 && wearPercent <= 100;
+  const partsToReplace = aiAssessment?.partsToReplace ?? [];
+  const notes = aiAssessment?.notes ?? [];
   const caseSlug = report.caseNumber.toLowerCase();
 
   function downloadReport() {
@@ -69,6 +73,7 @@ export function ReportView({ report, answers, details, onBack, onRestart }: Prop
       damageItems,
       confidence: hasConfidence ? confidence ?? null : null,
       model: aiAssessment?.model ?? null,
+      notes: notes.length > 0 ? notes : null,
       createdAt: report.createdAt,
     });
   }
@@ -79,6 +84,8 @@ export function ReportView({ report, answers, details, onBack, onRestart }: Prop
       caseNumber: report.caseNumber,
       currency: 'RUB',
       estimate: availableRepairEstimate,
+      wearPercent: hasWearPercent ? wearPercent ?? null : null,
+      partsToReplace: partsToReplace.length > 0 ? partsToReplace : null,
       model: aiAssessment?.model ?? null,
       createdAt: report.createdAt,
     });
@@ -159,6 +166,8 @@ export function ReportView({ report, answers, details, onBack, onRestart }: Prop
                 {damageItems.map((item, index) => (
                   <li key={`${item.part}-${index}`}>
                     <strong>{item.part}</strong><span>{damageStatusLabel(item.status)}</span>
+                    {item.damageType && <span>{item.damageType}{item.complexityCategory ? ` · категория ${item.complexityCategory}` : ''}</span>}
+                    {item.damageClass && <small>Класс модели: {item.damageClass}</small>}
                     {item.evidence && item.evidence.length > 0 && <small>{item.evidence.join(' · ')}</small>}
                   </li>
                 ))}
@@ -173,9 +182,18 @@ export function ReportView({ report, answers, details, onBack, onRestart }: Prop
             <span className="ai-result-label">Ориентир стоимости ремонта</span>
             <strong>{availableRepairEstimate ? `${money(availableRepairEstimate.min)} — ${money(availableRepairEstimate.max)}` : 'Нет оценки'}</strong>
             <p>{hasRepairEstimate ? 'Диапазон, рассчитанный по результатам анализа.' : 'Смету можно указать вручную. AI-оценка появится после подключения модели.'}</p>
+            {hasWearPercent && <p className="ai-methodology-line">Износ детали по п. 4.1 единой методики: {wearPercent!.toFixed(1)}%.</p>}
+            {partsToReplace.length > 0 && (
+              <p className="ai-methodology-line">Ремонт по таблице нормо-часов не применим (площадь &gt; 0,30 кв. м) — путь «замена», решение за экспертом: {partsToReplace.join(', ')}.</p>
+            )}
             <button className="button button-secondary" onClick={downloadRepairEstimate} disabled={!hasRepairEstimate} title={hasRepairEstimate ? 'Скачать диапазон оценки ремонта' : 'Появится после подключения модели расчёта'}><FileDown size={16} /> Выгрузить оценку ремонта</button>
           </div>
         </div>
+        {notes.length > 0 && (
+          <ul className="ai-notes">
+            {notes.map((note, index) => <li key={index}>{note}</li>)}
+          </ul>
+        )}
       </section>
 
       <section className="panel findings-card">

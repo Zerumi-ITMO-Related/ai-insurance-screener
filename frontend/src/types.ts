@@ -101,6 +101,12 @@ export type AIDamageFinding = {
   part: string;
   status: 'confirmed' | 'possible' | 'not_detected';
   confidence?: number;
+  // Вид повреждения — термин closed-словаря приложения 2 к п. 46, а не класс датасета.
+  damageType?: string;
+  // Категория сложности этого термина из приложения 3, как напечатана в источнике («1–2»).
+  complexityCategory?: string;
+  // Класс CV как есть (CarDD) — для аудита маппинга, не для вывода эксперту.
+  damageClass?: string;
   evidence?: string[];
 };
 
@@ -109,6 +115,13 @@ export type AIAssessment = {
   damageConfidence?: number;
   damageItems?: AIDamageFinding[];
   repairCostEstimate?: { min: number; max: number };
+  // Износ Н_из по формуле п. 4.1, проценты. null — калькулятор не считал справочник.
+  wearPercent?: number;
+  // Позиции, где ремонт по таблице нормо-часов не применим (площадь > 0,30 кв. м):
+  // путь «замена», решение за экспертом. null — расчёт не выполнялся.
+  partsToReplace?: string[];
+  // Дисклеймеры и пробелы, которые сервис вернул вместе с оценкой.
+  notes?: string[];
   model?: string;
 };
 
