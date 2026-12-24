@@ -77,7 +77,19 @@ data class CalculationResult(
     val totalNormHours: BigDecimal?,
     val wear: WearOutcome,
     val notes: List<String>,
-)
+) {
+    /**
+     * Детали на замену по пути «замена» (площадь больше предела приложения 3).
+     * `null` — расчёт не выполнялся; пустой список — расчёт выполнен и замен не
+     * требуется. Одна деталь на нескольких снимках называется один раз.
+     */
+    fun replaceParts(): List<String>? =
+        if (editionLabel == null) {
+            null
+        } else {
+            positions.filter { it.outcome is PositionOutcome.Replacement }.mapNotNull { it.part }.distinct()
+        }
+}
 
 /**
  * Детерминированный калькулятор нормо-часов и износа (этап [7]).
@@ -191,8 +203,13 @@ class RepairCalculator {
             return WearOutcome(null, reasons, listOf(rule.sourceRef), rule.formulaText)
         }
 
+        // Единица `Пр` в п. 4.1 — тысяч километров (стр. 11 PDF: «пробег… (тысяч
+        // километров)»), а одометр и форма дают километры. Без пересчёта ΔL·Пр
+        // насыщает экспоненту на любых реальных пробегах, и износ молча упирается
+        // в потолок 50% вместо числа формулы.
+        val mileageThousandKm = mileage.toDouble() / 1000.0
         val exponent = coefficients.deltaT.toDouble() * serviceYears +
-            coefficients.deltaL.toDouble() * mileage
+            coefficients.deltaL.toDouble() * mileageThousandKm
         val ceiling = rule.maxWearPercent.setScale(2, RoundingMode.HALF_UP)
         val computed = BigDecimal.valueOf(100.0 * (1.0 - Math.exp(-exponent))).setScale(2, RoundingMode.HALF_UP)
         // Потолок п. 4.1: износ не может превышать 50% стоимости детали.

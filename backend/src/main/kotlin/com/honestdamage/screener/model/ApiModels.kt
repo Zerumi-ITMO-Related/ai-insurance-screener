@@ -94,38 +94,42 @@ data class SurveyAnswer(
  * оттуда ΔТ и ΔL для формулы износа п. 4.1, а по приложению 8 та же категория
  * выбирает Кс для стоимости годных остатков (п. 5.6). Без категории износ
  * считается как `null` с finding, а не «на глаз».
+ *
+ * `wireName` — то же значение, что `SerialName`, для запросов к справочнику:
+ * совпадение проверяется тестом, потому что расхождение здесь молча подставило бы
+ * не ту группу ΔТ/ΔL.
  */
 @Serializable
-enum class VehicleCategory {
+enum class VehicleCategory(val wireName: String) {
     @SerialName("passenger")
-    PASSENGER,
+    PASSENGER("passenger"),
 
     @SerialName("truck")
-    TRUCK,
+    TRUCK("truck"),
 
     @SerialName("bus")
-    BUS,
+    BUS("bus"),
 
     @SerialName("trolleybus_tram")
-    TROLLEYBUS_TRAM,
+    TROLLEYBUS_TRAM("trolleybus_tram"),
 
     @SerialName("trailer_truck")
-    TRAILER_TRUCK,
+    TRAILER_TRUCK("trailer_truck"),
 
     @SerialName("trailer_passenger")
-    TRAILER_PASSENGER,
+    TRAILER_PASSENGER("trailer_passenger"),
 
     @SerialName("motorcycle")
-    MOTORCYCLE,
+    MOTORCYCLE("motorcycle"),
 
     @SerialName("moped")
-    MOPED,
+    MOPED("moped"),
 
     @SerialName("special")
-    SPECIAL,
+    SPECIAL("special"),
 
     @SerialName("bicycle")
-    BICYCLE,
+    BICYCLE("bicycle"),
 }
 
 @Serializable

@@ -219,11 +219,47 @@ class RepairCalculatorTest {
             ),
         )
 
-        // ΔТ=0,045 · 1 год + ΔL=0,0015 · 1000 км = 1,545 → 100 × (1 − e^(−1,545)) = 78,65% → потолок 50%.
+        // ΔТ=0,045 · 1 год + ΔL=0,0015 · 1 тыс. км = 0,0465 → 100 × (1 − e^(−0,0465)) = 4,54%.
+        // Пробег входит в формулу в тысячах километров (п. 4.1), а не в километрах одометра.
+        val wear = result.wear
+        assertEquals(BigDecimal("4.54"), wear.percent)
+        assertTrue(wear.reasons.isEmpty())
+        assertTrue(wear.sourceRefs.any { it.contains("ΔТ=0.045") && it.contains("ΔL=0.0015") })
+    }
+
+    @Test
+    fun `wear is capped at the ceiling of 50 percent of the part value`() {
+        val result = calculator.calculate(
+            snapshot(bodyRows(), coefficients()),
+            CalculationInput(
+                listOf(position()),
+                vehicle(brand = "Nissan", accidentDate = LocalDate.of(2026, 6, 1), vehicleYear = 2010, mileageKm = 400_000),
+            ),
+        )
+
+        // ΔТ=0,045 · 16 лет + ΔL=0,0015 · 400 тыс. км = 1,32 → 73,32%, но износ не может
+        // превышать 50% стоимости детали — потолок применяется и остаётся в notes.
         val wear = result.wear
         assertEquals(BigDecimal("50.00"), wear.percent)
-        assertTrue(wear.reasons.any { it.contains("потолком") })
-        assertTrue(wear.sourceRefs.any { it.contains("ΔТ=0.045") })
+        assertTrue(wear.reasons.any { it.contains("потолком п. 4.1") })
+    }
+
+    @Test
+    fun `wear on a realistic mileage is not pinned to the ceiling`() {
+        val result = calculator.calculate(
+            snapshot(bodyRows(), coefficients()),
+            CalculationInput(
+                listOf(position()),
+                vehicle(brand = "Toyota", accidentDate = LocalDate.of(2026, 6, 1), vehicleYear = 2019, mileageKm = 78_000),
+            ),
+        )
+
+        // ΔТ=0,045 · 7 лет + ΔL=0,0015 · 78 тыс. км = 0,432 → 35,08%. Если подставить
+        // километры как есть, экспонента насыщается и износ на любом реальном пробеге
+        // молча равен потолку — этот тест фиксирует единицу `Пр`.
+        val wear = result.wear
+        assertEquals(BigDecimal("35.08"), wear.percent)
+        assertTrue(wear.reasons.isEmpty())
     }
 
     @Test
@@ -250,8 +286,8 @@ class RepairCalculatorTest {
             ),
         )
 
-        // ΔТ=0,05 · 1 год + ΔL=0,0001 · 1000 км = 0,15 → 100 × (1 − e^(−0,15)) = 13,93% ниже потолка 50%.
-        assertEquals(BigDecimal("13.93"), result.wear.percent)
+        // ΔТ=0,05 · 1 год + ΔL=0,0001 · 1 тыс. км = 0,0501 → 100 × (1 − e^(−0,0501)) = 4,89% ниже потолка 50%.
+        assertEquals(BigDecimal("4.89"), result.wear.percent)
         assertTrue(result.wear.reasons.isEmpty())
         assertTrue(result.wear.formulaText!!.contains("Н_из"))
     }

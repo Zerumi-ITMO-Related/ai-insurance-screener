@@ -1,11 +1,13 @@
 package com.honestdamage.screener.screening
 
+import com.honestdamage.screener.calculator.DamagePositionInput
 import com.honestdamage.screener.model.AIAssessment
 import com.honestdamage.screener.model.AIDamageFinding
 import com.honestdamage.screener.model.DamageStatus
 import com.honestdamage.screener.model.DocumentKind
 import com.honestdamage.screener.model.FindingSeverity
 import com.honestdamage.screener.model.ScreeningFinding
+import java.math.BigDecimal
 import java.util.Locale
 
 /** Снимок, который CV-сервис обработал, вместе с его ответом. */
@@ -26,13 +28,24 @@ data class ObservationOnPhoto(val observation: AiObservationWire, val photo: Ana
 object CvAssessmentBuilder {
     const val MODEL_LABEL = "damage-seg + parts-seg (ONNX, этапы [0..3])"
 
-    /** Класс CarDD → термин закрытого словаря видов повреждения (приложение 2 к п. 46). */
+    /**
+     * Класс CarDD → термины закрытого словаря видов повреждения (приложение 2 к п. 46).
+     * Значения — строки, побайтово совпадающие с `methodology_damage_type.term`
+     * (seed `V4`, `human_verified`), а не пересказ: калькулятор ищет термин как ключ,
+     * и позиция с неподобранным термином не считается. Классу, которому подходит
+     * несколько терминов, список кандидатов остаётся как есть: выбор термина —
+     * решение эксперта, а не «похожий» термин, подставленный сервисом.
+     */
     private val METHODOLOGY_TERMS = mapOf(
-        "dent" to "вмятина кузовной детали",
-        "scratch" to "риска",
-        "crack" to "трещина или разлом детали кузова",
-        "glass shatter" to "разрушение (трещина, разлом, пробоина) стеклянной или пластмассовой детали окна, фары, фонаря",
-        "lamp broken" to "отрыв, выпадение или разрушение элемента конструкции кузова",
+        "dent" to listOf("Вмятина"),
+        "scratch" to listOf("Риска"),
+        "crack" to listOf("Трещина"),
+        // «Разрушение» — разделение элемента на несколько мелких частей или полная
+        // потеря формы: разбитое стекло идёт сюда, а не в «Трещина».
+        "glass shatter" to listOf("Разрушение"),
+        // CarDD «lamp broken» сливает разные термины методики: отрыв фрагмента
+        // элемента, выпадение детали с места посадки и разрушение элемента в крошку.
+        "lamp broken" to listOf("Отрыв", "Выпадение", "Разрушение"),
     )
 
     /** В CarDD нет вида повреждения методики для сплюснутого колеса — это внешний признак. */
@@ -69,8 +82,8 @@ object CvAssessmentBuilder {
     private val UNRESOLVED_REASONS = mapOf(
         "no_part_detections" to "детектор деталей не нашёл ни одной детали в кадре",
         "no_intersection" to "маска повреждения не пересеклась ни с одной маской детали",
-        "iou_below_threshold" to "IoU маски повреждения с маской детали не выше 0,5",
-        "equal_overlap_area" to "равное перекрытие с двумя деталями — выбор остаётся за экспертом",
+        "containment_below_threshold" to "на детали лежит не больше половины маски повреждения (порог 0,5)",
+        "equal_overlap_area" to "равная доля покрытия двумя деталями — выбор остаётся за экспертом",
         "empty_damage_mask" to "маска повреждения пустая",
     )
 
@@ -98,8 +111,9 @@ object CvAssessmentBuilder {
                 part = observation.part?.let { label(it) } ?: "деталь не определена",
                 status = if (observation.partStatus == "assigned") DamageStatus.CONFIRMED else DamageStatus.POSSIBLE,
                 confidence = observation.damageScore,
-                // Термин closed-словаря из таблицы выше; `tire flat` термина не имеет.
-                damageType = METHODOLOGY_TERMS[observation.damageClass],
+                // Термин closed-словаря: одиночный кандидат из таблицы выше. Класс с
+                // несколькими терминами, как и `tire flat`, остаётся без термина.
+                damageType = methodologyTerm(observation.damageClass),
                 // Категория сложности — из справочника `methodology_complexity_category`,
                 // а не из кода: слой чтения справочника ещё не написан, поэтому позиция
                 // остаётся с null, а не с категорией «по классу датасета».
@@ -109,9 +123,28 @@ object CvAssessmentBuilder {
             )
         }
 
+        val positions = observations.map { onPhoto ->
+            val observation = onPhoto.observation
+            DamagePositionInput(
+                // Позиция считается по детали: неопределённая деталь остаётся null,
+                // а не подставляется первая подряд.
+                part = observation.part.takeIf { observation.partStatus == "assigned" },
+                damageTerm = methodologyTerm(observation.damageClass),
+                // Категория сложности — измерение severity-классификатора, а не класс
+                // датасета: без него калькулятор отдаёт позицию с null.
+                complexityCategory = null,
+                // Площадь в м² — null до калибровки по масштабной линейке. `toString()`
+                // обязателен: BigDecimal(Double) берёт двоичное значение двоичного числа
+                // и 0,30 превращает в 0.2999999999999999944, что сдвигает границу 0,30.
+                areaSqm = observation.areaSqm?.let { BigDecimal(it.toString()) },
+                damageClass = observation.damageClass,
+            )
+        }
+
         val notes = buildList {
             analyzed.firstOrNull { it.response.disclaimer.isNotBlank() }?.let { add(it.response.disclaimer) }
-            add("Отчёт собран по наблюдениям CV (этапы [0..3]); расчёт по единой методике — этап [8] — не подключён.")
+            add("Наблюдения CV (этапы [0..3]); нормо-часы, износ и путь «замена» считает " +
+                "калькулятор методики (этап [8]) по справочнику `methodology_*`.")
             if (observations.isEmpty()) {
                 add("Отсутствие повреждений на снимках не означает их отсутствия на автомобиле: " +
                     "недостаточные или нераспознанные снимки дают такой же результат.")
@@ -136,6 +169,7 @@ object CvAssessmentBuilder {
                 notes = notes,
             ),
             findings = buildFindings(analyzed, observations, skippedFiles, documentKinds),
+            positions = positions,
         )
     }
 
@@ -143,17 +177,22 @@ object CvAssessmentBuilder {
         val observation = onPhoto.observation
         val image = onPhoto.photo.response.image
 
-        val term = METHODOLOGY_TERMS[observation.damageClass]
+        val term = methodologyTerm(observation.damageClass)
+        val candidates = termCandidates(observation.damageClass)
         val damageLine = when {
             observation.damageClass == "tire flat" -> "класс CarDD: tire flat — $TIRE_FLAT_NOTE"
             term != null -> "вид повреждения: ${observation.damageClass} → «$term» (приложение 2 к п. 46)"
+            candidates.isNotEmpty() ->
+                "вид повреждения: ${observation.damageClass} → терминов методики несколько " +
+                    "(${candidates.joinToString(" / ")}), термин не выбран: выбор остаётся за экспертом"
             // Класс вне закрытого словаря: термин не подбирается и не выдумывается.
             else -> "класс CarDD: ${observation.damageClass} — термина методики в словаре нет"
         }
 
         val binding = if (observation.partStatus == "assigned") {
-            "привязка к детали: IoU ${decimal(observation.iou)}, перекрытие ${observation.overlapPx} px " +
-                "(правило связки damage × part: IoU > 0,5)"
+            "привязка к детали: на детали лежит ${decimal(observation.containment)} маски повреждения, " +
+                "перекрытие ${observation.overlapPx} px (IoU ${decimal(observation.iou)}; " +
+                "правило связки damage × part: доля > 0,5)"
         } else {
             "привязка к детали: не выполнена — ${unresolvedReasonOf(observation)}"
         }
@@ -188,6 +227,21 @@ object CvAssessmentBuilder {
                 severity = FindingSeverity.MEDIUM,
             )
         }
+
+        // Класс датасета, покрывающий несколько терминов методики: позиция остаётся
+        // без термина, и это отдельный finding — иначе отчёт молчит о нерешённом выборе.
+        observations.map { it.observation.damageClass }.distinct()
+            .filter { termCandidates(it).isNotEmpty() }
+            .forEachIndexed { index, damageClass ->
+                findings += ScreeningFinding(
+                    id = "cv-term-ambiguous-${index + 1}",
+                    title = "Вид повреждения требует выбора термина",
+                    description = "класс CV «$damageClass» покрывает несколько терминов приложения 2 " +
+                        "(${termCandidates(damageClass).joinToString(" / ")}): нормо-час по такой позиции " +
+                        "не выбирается, термин обязан определить эксперт.",
+                    severity = FindingSeverity.MEDIUM,
+                )
+            }
 
         analyzed.flatMap { it.response.findings }.forEachIndexed { index, finding ->
             findings += ScreeningFinding(
@@ -237,8 +291,16 @@ object CvAssessmentBuilder {
             ?: observation.unresolvedReason
             ?: "причина не указана"
 
+    /** Термин методики, только когда классу соответствует ровно один термин словаря. */
+    private fun methodologyTerm(damageClass: String): String? =
+        METHODOLOGY_TERMS[damageClass]?.singleOrNull()
+
+    /** Кандидаты, когда класс покрывает несколько терминов: выбрать обязан эксперт. */
+    private fun termCandidates(damageClass: String): List<String> =
+        METHODOLOGY_TERMS[damageClass]?.takeIf { it.size > 1 } ?: emptyList()
+
     private fun methodologyTermOrClass(observation: AiObservationWire): String =
-        METHODOLOGY_TERMS[observation.damageClass] ?: observation.damageClass
+        methodologyTerm(observation.damageClass) ?: observation.damageClass
 
     private fun label(part: String): String = PART_LABELS[part] ?: part
 
