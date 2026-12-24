@@ -1,208 +1,325 @@
 package com.honestdamage.screener.screening
 
-import com.honestdamage.screener.model.CaseDetails
-import com.honestdamage.screener.model.DocumentKind
+import com.honestdamage.screener.calculator.CalculationInput
+import com.honestdamage.screener.calculator.DamagePositionInput
+import com.honestdamage.screener.calculator.PositionOutcome
+import com.honestdamage.screener.calculator.CalculatedPosition
+import com.honestdamage.screener.calculator.CalculationResult
+import com.honestdamage.screener.calculator.RepairCalculator
+import com.honestdamage.screener.calculator.VehicleInput
+import com.honestdamage.screener.methodology.MethodologyRepository
+import com.honestdamage.screener.methodology.MethodologySnapshot
+import com.honestdamage.screener.methodology.ReferenceGapRow
+import com.honestdamage.screener.model.AIAssessment
 import com.honestdamage.screener.model.FindingSeverity
-import com.honestdamage.screener.model.MissingDocument
+import com.honestdamage.screener.model.InsuranceType
 import com.honestdamage.screener.model.ScreeningFinding
 import com.honestdamage.screener.model.ScreeningReport
 import com.honestdamage.screener.model.ScreeningStatus
-import com.honestdamage.screener.questionnaire.ValidatedAnswers
 import java.time.Clock
 import java.time.Instant
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
-/** Байты загруженного файла вместе с метаданными для ответа CV-сервиса. */
-data class UploadedAttachment(
-    val id: String,
-    val name: String,
-    val kind: DocumentKind,
-    val contentType: String,
-    val bytes: ByteArray,
-) {
-    override fun equals(other: Any?): Boolean {
-        if (this === other) return true
-        if (other !is UploadedAttachment) return false
-        return id == other.id &&
-            name == other.name &&
-            kind == other.kind &&
-            contentType == other.contentType &&
-            bytes.contentEquals(other.bytes)
-    }
-
-    override fun hashCode(): Int =
-        listOf(id, name, kind, contentType).hashCode() * 31 + bytes.contentHashCode()
-}
-
+/**
+ * Сборка отчёта: `ScreeningReport` из вводных данных, результата AI-анализа и
+ * расчёта по единой методике (этап [8]).
+ *
+ * Граница ответственности (AGENTS.md «AI-конвейер»): CV отдаёт наблюдения, суммы и
+ * сравнение — здесь, а нормо-часы, износ и путь «замена» — в `RepairCalculator` по
+ * справочнику `methodology_*`. Сравнение — это арифметика над двумя числами, которые
+ * ввёл пользователь (`repairEstimate − paidAmount`), а не вывод методики: недоплата
+ * как заключение требует рублей, которых без справочника РСА (гл. 6) не существует,
+ * поэтому отчёт называет разницу «разницей», а не «недоплатой».
+ */
 class ScreeningService(
     private val repository: ScreeningRepository,
     private val aiAnalysisService: AiAnalysisService,
     private val caseNumberGenerator: CaseNumberGenerator,
+    private val methodologyRepository: MethodologyRepository,
+    private val calculator: RepairCalculator = RepairCalculator(),
     private val clock: Clock = Clock.systemUTC(),
 ) {
-    /**
-     * Сценарий целиком на backend: CV-сервис вызывается здесь, отчёт собирается из
-     * наблюдений и вводных данных, затем сохраняется одним JSON.
-     *
-     * Порядок фиксированный: `analyze()` → CV-наблюдения → `CvAssessmentBuilder` → `save()`.
-     * Продуктовая дисциплина: ни одного выдуманного числа. Пока справочника средней
-     * стоимости ЗЧ, материалов и нормо-часа (гл. 6, ведёт РСА) в базе нет, суммы в отчёте
-     * `null`, а причина — явный finding.
-     */
-    suspend fun analyze(
-        answers: ValidatedAnswers,
-        details: CaseDetails,
-        attachments: List<ScreeningAttachment>,
-        files: List<UploadedAttachment>,
-    ): ScreeningReport {
-        val ai = analyzePhotos(files)
-        val outcome = CvAssessmentBuilder.build(ai.responses, ai.rejections)
+    suspend fun analyze(input: ScreeningInput): ScreeningReport {
+        val now = Instant.now(clock)
+        val caseNumber = caseNumberGenerator.next()
 
-        val paidAmount = details.paidAmount?.toRubles()
-        val repairEstimate = details.repairEstimate?.toRubles()
-        val franchise = details.franchise?.toRubles()
+        val report = when (val result = aiAnalysisService.analyze(input)) {
+            is AiAnalysisResult.Complete -> completeReport(caseNumber, now, input, result)
+            AiAnalysisResult.Unavailable ->
+                placeholderReport(caseNumber, now, input, "AI-анализ не подключён")
+            is AiAnalysisResult.Failed ->
+                placeholderReport(caseNumber, now, input, result.reason)
+        }
+
+        repository.save(
+            ScreeningCaseRecord(
+                report = report,
+                answers = input.answers,
+                details = input.details,
+                attachmentKinds = input.attachments.map { it.kind },
+            ),
+        )
+        return report
+    }
+
+    /**
+     * AI отработал: в отчёте есть оценка (`aiAssessment`), расчёт по методике
+     * (`wearPercent`, путь «замена») и её пробелы, но нет рублей — деньги требует
+     * справочник средней стоимости ЗЧ и нормо-часа (гл. 6, ведёт РСА), которого в
+     * репозитории нет.
+     */
+    private suspend fun completeReport(
+        caseNumber: String,
+        createdAt: Instant,
+        input: ScreeningInput,
+        result: AiAnalysisResult.Complete,
+    ): ScreeningReport {
+        val paidAmount = parseAmount(input.details.paidAmount)
+        val repairEstimate = parseAmount(input.details.repairEstimate)
         val rawDifference = if (paidAmount != null && repairEstimate != null) {
             repairEstimate - paidAmount
         } else {
             null
         }
 
-        val findings = buildFindings(answers, details, attachments, outcome)
-        val status = decideStatus(rawDifference, findings, files.isNotEmpty())
-
-        val report = ScreeningReport(
-            caseNumber = caseNumberGenerator.next(),
-            createdAt = Instant.now(clock),
-            status = status,
-            insuranceType = details.insuranceType,
-            routeLabel = answers.routeLabel,
-            paidAmount = paidAmount,
-            repairEstimate = repairEstimate,
-            franchise = franchise,
-            rawDifference = rawDifference,
-            vehicleLabel = vehicleLabel(details),
-            findings = findings,
-            missingDocuments = missingDocuments(attachments),
-            explanation = explanation(status),
-            aiAssessment = outcome.assessment,
+        val accidentDate = accidentDateOf(input)
+        val methodology = loadMethodology(accidentDate)
+        val calculation = calculator.calculate(
+            methodology.snapshot,
+            CalculationInput(
+                positions = result.positions,
+                vehicle = VehicleInput(
+                    vehicleCategoryKey = input.details.vehicleCategory?.wireName,
+                    brandLabel = input.details.vehicleMake.takeIf { it.isNotBlank() },
+                    accidentDate = accidentDate,
+                    vehicleYear = parseYear(input.details.vehicleYear),
+                    mileageKm = input.details.mileageKm,
+                ),
+            ),
         )
 
-        repository.save(report, answers.answers, details, attachments)
-        return report
+        return ScreeningReport(
+            caseNumber = caseNumber,
+            createdAt = createdAt.toString(),
+            status = when {
+                rawDifference == null -> ScreeningStatus.INSUFFICIENT
+                rawDifference <= 0.0 -> ScreeningStatus.NO_DIFFERENCE
+                else -> ScreeningStatus.REVIEW
+            },
+            routeLabel = routeLabelOf(input),
+            paidAmount = paidAmount,
+            repairEstimate = repairEstimate,
+            rawDifference = rawDifference,
+            findings = result.findings + calculation.findings() + referenceGapFindings(methodology.referenceGaps),
+            // Список обязательных документов по ОСАГО и КАСКО в репозитории не зафиксирован
+            // (требования приложения 1 касаются снимков, а не документов), поэтому список
+            // недостающего остаётся пустым: называть документ отсутствующим можно только
+            // по зафиксированному требованию.
+            missingDocuments = emptyList(),
+            vehicleLabel = vehicleLabel(input.details),
+            insuranceType = input.details.insuranceType,
+            franchise = parseAmount(input.details.franchise),
+            demoMode = false,
+            explanation = explanationOf(calculation),
+            aiAssessment = result.assessment.foldIn(calculation, methodology.error),
+        )
     }
 
-    private suspend fun analyzePhotos(files: List<UploadedAttachment>): AiBatchResult {
-        if (files.isEmpty()) return AiBatchResult(emptyList(), emptyList())
-
-        val responses = mutableListOf<AiAnalysisResponse>()
-        val rejections = mutableListOf<UploadedAttachment>()
-
-        // Кадров много, GPU один: кадры обрабатываются последовательно, а не пулом.
-        files.forEach { file ->
-            when (val result = aiAnalysisService.analyze(file)) {
-                is AiAnalysisResult.Success -> responses += result.response
-                is AiAnalysisResult.Unavailable -> rejections += file
+    /**
+     * Снимок справочника и список пробелов читаются по дате ДТП blocking-запросом в
+     * `Dispatchers.IO`: ошибка БД не рвёт отчёт, а становится явной причиной — без
+     * справочника калькулятор возвращает `null` с примечанием, а не выдуманное число.
+     */
+    private suspend fun loadMethodology(accidentDate: LocalDate?): MethodologyData {
+        val result = runCatching {
+            withContext(Dispatchers.IO) {
+                methodologyRepository.snapshotFor(accidentDate) to methodologyRepository.referenceGaps()
             }
         }
-
-        return AiBatchResult(responses, rejections)
+        return MethodologyData(
+            snapshot = result.getOrNull()?.first,
+            referenceGaps = result.getOrNull()?.second ?: emptyList(),
+            // Ошибка БД должна попасть в отчёт: без неё «справочник не прочитан» выглядит
+            // как отсутствие данных, а не как сбой соединения.
+            error = result.exceptionOrNull()?.let { "${it::class.simpleName}: ${it.message?.take(200)}" },
+        )
     }
 
-    private fun buildFindings(
-        answers: ValidatedAnswers,
-        details: CaseDetails,
-        attachments: List<ScreeningAttachment>,
-        outcome: CvOutcome,
-    ): MutableList<ScreeningFinding> {
+    private data class MethodologyData(
+        val snapshot: MethodologySnapshot?,
+        /** Разделы методики, которых в справочнике нет («не перенесено» ≠ «в методике нет»). */
+        val referenceGaps: List<ReferenceGapRow>,
+        val error: String?,
+    )
+
+    /**
+     * Расчёт в отчёте: износ и путь «замена» — в `aiAssessment`, причины и пробелы —
+     * отдельными findings. Пустой список заменяемых деталей означает «расчёт выполнен,
+     * замен нет»; `null` — «расчёт не выполнялся».
+     */
+    private fun AIAssessment.foldIn(calculation: CalculationResult, snapshotError: String?): AIAssessment =
+        copy(
+            wearPercent = calculation.wear.percent?.toDouble(),
+            partsToReplace = calculation.replaceParts(),
+            notes = (notes ?: emptyList()) + calculation.notes +
+                listOfNotNull(snapshotError?.let { "Справочник методики не прочитан: ошибка БД — $it" }),
+        )
+
+    /**
+     * Находимки калькулятора. Причина «деталь не определена» уже описана finding'ом CV
+     * (`cv-part-unresolved-*`), поэтому она не повторяется: два одинаковых текста в
+     * отчёте читатель принимает за два разных дефекта.
+     */
+    private fun CalculationResult.findings(): List<ScreeningFinding> {
         val findings = mutableListOf<ScreeningFinding>()
 
-        if (answers.answers.isEmpty()) {
+        positions.forEachIndexed { index, position ->
+            val reason = (position.outcome as? PositionOutcome.NotCalculated)?.reason ?: return@forEachIndexed
+            // Связка damage × part уже описана finding'ом `cv-part-unresolved-*`: повторять
+            // её тем же текстом нельзя — читатель примет за два разных дефекта.
+            if (reason.startsWith("деталь не определена")) return@forEachIndexed
             findings += ScreeningFinding(
-                code = "no-answers",
-                severity = FindingSeverity.ERROR,
-                message = "Не получено ни одного ответа опроса — сверка не может быть выполнена.",
+                id = "calc-position-$index",
+                title = "Позиция не посчитана по методике",
+                description = "${positionLabel(position)}: $reason",
+                severity = FindingSeverity.MEDIUM,
             )
         }
 
-        if (details.paidAmount.isNullOrBlank() || details.repairEstimate.isNullOrBlank()) {
+        positions.forEachIndexed { index, position ->
+            val replacement = position.outcome as? PositionOutcome.Replacement ?: return@forEachIndexed
             findings += ScreeningFinding(
-                code = "missing-amount",
-                severity = FindingSeverity.WARNING,
-                message = "Указана только одна сумма: арифметическое сравнение выплаты и стоимости ремонта недоступно.",
+                id = "calc-replacement-$index",
+                title = "Норматива ремонта нет — практичнее замена детали",
+                description = "${positionLabel(position)}: ${replacement.reason}. " +
+                    "Решение о замене остаётся за экспертом; затраты на замену берутся из каталога " +
+                    "или справочника РСА и без цены отдают null.",
+                severity = FindingSeverity.MEDIUM,
             )
         }
 
-        REQUIRED_DOCUMENTS
-            .filter { required -> attachments.none { it.kind == required } }
-            .forEach { missing ->
-                findings += ScreeningFinding(
-                    code = "missing-document",
-                    severity = FindingSeverity.WARNING,
-                    message = "Не загружен документ «${missing.label}»: состав работ и основания расчёта не подтверждены.",
-                )
-            }
-
-        details.damages.forEach { damage ->
+        wear.reasons.forEachIndexed { index, reason ->
             findings += ScreeningFinding(
-                code = "declared-damage",
-                severity = FindingSeverity.INFO,
-                message = "Заявлено повреждение: $damage. Требуется подтверждение по фотографиям и акту осмотра.",
+                id = "calc-wear-$index",
+                title = "Износ посчитан не полностью",
+                description = reason,
+                severity = if (wear.percent == null) FindingSeverity.MEDIUM else FindingSeverity.INFO,
             )
         }
 
-        findings += outcome.findings
         return findings
     }
 
-    private fun decideStatus(
-        rawDifference: Long?,
-        findings: List<ScreeningFinding>,
-        hasPhotos: Boolean,
-    ): ScreeningStatus = when {
-        // Приложения 1 требует не менее 2 снимков на зону повреждений: без кадров сверка
-        // не начинается, и отчёт обязан быть `insufficient`, а не «расчёта нет».
-        !hasPhotos -> ScreeningStatus.INSUFFICIENT
-        // MVP никогда не принимает решение о выплате: всегда human-in-the-loop.
-        findings.isNotEmpty() -> ScreeningStatus.MANUAL_REVIEW
-        rawDifference != null -> ScreeningStatus.COMPLETE
-        else -> ScreeningStatus.INSUFFICIENT
+    /** Метка позиции для текста finding'а: деталь · термин методики, класс CV — если термина нет. */
+    private fun positionLabel(position: CalculatedPosition): String {
+        val part = position.part ?: "деталь не определена"
+        val term = position.damageTerm ?: position.damageClass ?: "вид повреждения не определён"
+        return "$part · $term"
     }
 
-    private fun missingDocuments(attachments: List<ScreeningAttachment>): List<MissingDocument> {
-        val uploaded = attachments.map { it.kind }.toSet()
-        return REQUIRED_DOCUMENTS
-            .filterNot { it in uploaded }
-            .map { document ->
-                MissingDocument(
-                    kind = document,
-                    reason = "документ «${document.label}» не загружен",
-                )
-            }
+    /**
+     * Пробелы справочника в отчёте: без них «рублей нет» выглядит как решение методики,
+     * а не как отсутствующий внешний справочник (гл. 6, ведёт РСА).
+     */
+    private fun referenceGapFindings(gaps: List<ReferenceGapRow>): List<ScreeningFinding> =
+        gaps.map { gap ->
+            ScreeningFinding(
+                id = "methodology-gap-${gap.sectionKey}",
+                title = "Справочник не перенесён — сумма не выводится",
+                description = "${gap.sectionLabel}: ${gap.reason} (${gap.sourceRef})",
+                severity = FindingSeverity.MEDIUM,
+            )
+        }
+
+    /**
+     * Дата ДТП из опроса (узел `when`, вопрос буквально формулирует зачем: «учитывать
+     * применимые на тот момент правила`). Формат — ISO из `<input type="date">`, либо
+     * `дд.мм.гггг`. Нераспознанная дата отдаёт `null`: редакция методики и срок
+     * эксплуатации не подбираются «на глаз».
+     */
+    private fun accidentDateOf(input: ScreeningInput): LocalDate? {
+        val value = input.answers.firstOrNull { it.questionId == "when" }?.value?.trim()?.takeIf { it.isNotEmpty() }
+            ?: return null
+        val iso = runCatching { LocalDate.parse(value, DateTimeFormatter.ISO_LOCAL_DATE) }
+        if (iso.isSuccess) return iso.getOrNull()
+        return runCatching { LocalDate.parse(value, DateTimeFormatter.ofPattern("dd.MM.yyyy")) }
+            .getOrNull()
     }
 
-    private fun vehicleLabel(details: CaseDetails): String {
-        val vehicle = listOf(details.vehicleMake, details.vehicleModel).filter { it.isNotBlank() }.joinToString(" ")
-        return listOf(vehicle, details.vehicleYear).filter { it.isNotBlank() }.joinToString(" ").ifBlank { "Автомобиль без данных" }
+    /** Год ТС: только четыре цифры, иначе срок эксплуатации не считается. */
+    private fun parseYear(value: String): Int? {
+        val digits = value.trim()
+        if (digits.length != 4 || !digits.all { it.isDigit() }) return null
+        val year = digits.toInt()
+        return if (year in 1900..2100) year else null
     }
 
-    private fun explanation(status: ScreeningStatus): String = when (status) {
-        ScreeningStatus.COMPLETE -> "Суммы выплаты и стоимости ремонта сравнены; расчёт из справочника методики добавляется, когда цены доступны."
-        ScreeningStatus.MANUAL_REVIEW -> "Сверка собрана, но вывод требует проверки: расчёт по единой методике (Положение ЦБ РФ № 755-П) и состав работ обязан подтвердить эксперт."
-        ScreeningStatus.INSUFFICIENT -> "Данных дела недостаточно для сверки: не хватает фотографий повреждений либо сумм."
+    private fun explanationOf(calculation: CalculationResult): String {
+        val methodology = if (calculation.editionLabel == null) {
+            "Расчёт по единой методике (этап [8]) не выполнен: справочник `methodology_*` не прочитан."
+        } else {
+            "Расчёт по единой методике (этап [8]) выполнен по редакции «${calculation.editionLabel}». " +
+                "Нормо-часы: ${calculation.totalNormHours ?: "не выбраны — категория сложности и площадь в м² не измерены"}. " +
+                "Износ: ${calculation.wear.percent?.let { "$it%" } ?: "не рассчитан"}."
+        }
+        return methodology + " Стоимости в рублях в отчёте нет: нормо-час — это не деньги, а справочник " +
+            "средней стоимости ЗЧ, материалов и нормо-часа (гл. 6, ведёт РСА) в репозитории отсутствует. " +
+            "Разница — арифметика двух сумм, введённых пользователем, а не заключение о недоплате. " +
+            "Оценка ориентировочная и требует сверки экспертом."
     }
 
-    private fun String.toRubles(): Long? = trim().replace(" ", "").replace("\u00A0", "").toLongOrNull()
-
-    companion object {
-        private val REQUIRED_DOCUMENTS = listOf(
-            DocumentKind.INSURANCE_CALCULATION,
-            DocumentKind.INSPECTION_ACT,
+    /**
+     * AI не отработал: отчёт честно говорит, что ничего не распознавалось. Суммы
+     * пользователя сохраняются как введённые, `rawDifference` остаётся `null` — без
+     * распознавания сравнивать нечего, а `aiAssessment` тут не появляется вовсе.
+     */
+    private fun placeholderReport(
+        caseNumber: String,
+        createdAt: Instant,
+        input: ScreeningInput,
+        reason: String,
+    ): ScreeningReport =
+        ScreeningReport(
+            caseNumber = caseNumber,
+            createdAt = createdAt.toString(),
+            status = ScreeningStatus.INSUFFICIENT,
+            routeLabel = routeLabelOf(input),
+            paidAmount = parseAmount(input.details.paidAmount),
+            repairEstimate = parseAmount(input.details.repairEstimate),
+            rawDifference = null,
+            findings = listOf(
+                ScreeningFinding(
+                    id = "analysis-unavailable",
+                    title = "AI-анализ не выполнен",
+                    description = "Ответы и данные дела сохранены. Документы и фотографии не " +
+                        "распознавались; оценка, сравнение сумм и рекомендации не сформированы. " +
+                        "Причина: $reason",
+                    severity = FindingSeverity.INFO,
+                ),
+            ),
+            missingDocuments = emptyList(),
+            vehicleLabel = vehicleLabel(input.details),
+            insuranceType = input.details.insuranceType,
+            franchise = parseAmount(input.details.franchise),
+            demoMode = false,
+            explanation = "AI-анализ не выполнен ($reason). Этот placeholder не является оценкой " +
+                "страховой выплаты и не анализирует содержимое файлов.",
         )
+
+    /**
+     * Маршрут в отчёте — метка полиса и последний ответ опроса. В графе нет id узлов для
+     * «маршрута» (`SurveyAnswer` несёт только `questionId`), поэтому здесь метка ответа,
+     * а не восстановленный путь по графу.
+     */
+    private fun routeLabelOf(input: ScreeningInput): String {
+        val insurance = when (input.details.insuranceType) {
+            InsuranceType.OSAGO -> "ОСАГО"
+            InsuranceType.CASCO -> "КАСКО"
+        }
+        val lastAnswer = input.answers.lastOrNull()?.label?.takeIf { it.isNotBlank() }
+        return if (lastAnswer == null) insurance else "$insurance · $lastAnswer"
     }
 }
-
-/** Результат вызова CV-сервиса по всем кадрам запроса. */
-data class AiBatchResult(
-    val responses: List<AiAnalysisResponse>,
-    val rejections: List<UploadedAttachment>,
-    val notes: List<String>,
-)

@@ -342,7 +342,10 @@ def detect(
     x1, y1, x2, y2 = boxes[pos]
     fx1, fy1 = geometry.to_frame(x1, y1)
     fx2, fy2 = geometry.to_frame(x2, y2)
-    box = (fx1, fy1, fx2 - fx1, fy2 - fy1)
+    # Координаты из letterbox-хода — np.float32: в JSON они не сериализуются, и
+    # ответ /analyze падал с 500 ровно на кадрах, где детектор что-то нашёл.
+    box = (round(float(fx1), 2), round(float(fy1), 2),
+           round(float(fx2 - fx1), 2), round(float(fy2 - fy1), 2))
     if grid is None:
       detections.append(Detection(int(classes[selected[pos]]), float(scores[selected[pos]]), box,
                                   np.zeros((geometry.src_h, geometry.src_w), dtype=np.uint8), 0, 0))
@@ -354,13 +357,24 @@ def detect(
   return detections
 
 
-def mask_iou(a: np.ndarray, b: np.ndarray) -> float:
-  """IoU двух бинарных масок одного размера — метрика связки damage×part и сверки с разметкой."""
+def mask_overlap(a: np.ndarray, b: np.ndarray) -> tuple[int, float]:
+  """Пересечение двух бинарных масок: (пересекающихся пикселей, IoU).
+
+  Одним проходом: `mask_iou` иначе считает пересечение дважды (для IoU и для
+  аудита площади перекрытия) на масках размером с кадр.
+  """
   if a.shape != b.shape:
     raise ContractError(f"Маски разных размеров: {a.shape} и {b.shape}")
-  inter = int(((a == 1) & (b == 1)).sum())
-  union = int(((a == 1) | (b == 1)).sum())
-  return inter / union if union else 0.0
+  one = a == 1
+  two = b == 1
+  inter = int((one & two).sum())
+  union = int((one | two).sum())
+  return inter, (inter / union if union else 0.0)
+
+
+def mask_iou(a: np.ndarray, b: np.ndarray) -> float:
+  """IoU двух бинарных масок одного размера — метрика связки damage×part и сверки с разметкой."""
+  return mask_overlap(a, b)[1]
 
 
 def box_iou(a: Sequence[float], b: Sequence[float]) -> float:

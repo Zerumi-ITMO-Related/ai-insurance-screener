@@ -37,6 +37,8 @@ data class AiObservationWire(
     @SerialName("part_score") val partScore: Double? = null,
     @SerialName("part_status") val partStatus: String,
     @SerialName("unresolved_reason") val unresolvedReason: String? = null,
+    /** Доля маски повреждения, лежащая на детали — по ней связка выбирает деталь. */
+    val containment: Double = 0.0,
     val iou: Double = 0.0,
     @SerialName("overlap_px") val overlapPx: Long = 0,
     @SerialName("area_frame_px") val areaFramePx: Long = 0,

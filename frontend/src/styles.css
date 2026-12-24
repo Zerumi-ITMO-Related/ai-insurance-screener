@@ -298,6 +298,10 @@ h1, h2, h3, p { margin-top: 0; }
 .ai-damage-list li small { flex-basis: 100%; color: var(--faint); font-size: 10px; }
 .ai-result p { min-height: 36px; margin: 5px 0 14px; color: var(--faint); font-size: 11px; line-height: 1.5; }
 .ai-result .button { min-height: 38px; font-size: 12px; }
+.ai-result .ai-methodology-line { min-height: 0; color: var(--muted); }
+.ai-notes { display: flex; flex-direction: column; gap: 6px; margin: 18px 0 0; padding: 14px 0 0; border-top: 1px solid var(--line); list-style: none; color: var(--faint); font-size: 11px; line-height: 1.5; }
+.ai-notes li { display: flex; gap: 8px; }
+.ai-notes li::before { content: "·"; color: var(--teal); }
 .findings-list { display: flex; flex-direction: column; gap: 19px; }
 .finding-item { display: grid; grid-template-columns: 23px 1fr; gap: 11px; }
 .finding-icon { color: var(--teal); padding-top: 1px; }

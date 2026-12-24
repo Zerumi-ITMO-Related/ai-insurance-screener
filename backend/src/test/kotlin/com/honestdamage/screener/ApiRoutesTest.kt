@@ -30,6 +30,7 @@ import io.ktor.server.testing.testApplication
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -132,6 +133,32 @@ class ApiRoutesTest {
         assertEquals(HttpStatusCode.BadRequest, response.status)
         assertTrue(response.bodyAsText().contains("invalid_request"))
         assertNull(repository.saved)
+    }
+
+    @Test
+    fun `analyze reads a file spanning several buffer segments completely`() = testApplication {
+        val repository = RecordingRepository()
+        val analysisService = RecordingAnalysisService()
+        application {
+            module(
+                config = testConfig(),
+                repositoryOverride = repository,
+                aiAnalysisServiceOverride = analysisService,
+            )
+        }
+
+        // 300 000 байт заведомо больше сегмента буфера (8 192 байт): «прочитан один
+        // сегмент» здесь отличается от «прочитан файл», и обрезанный файл дал бы
+        // молча недочитанные байты в AI-запрос.
+        val fileBytes = ByteArray(300_000) { (it % 251).toByte() }
+        val response = client.post("/api/screenings/analyze") {
+            setBody(multipartBody(fileBytes = fileBytes))
+        }
+
+        assertEquals(HttpStatusCode.OK, response.status)
+        val uploaded = assertNotNull(analysisService.input).attachments.single()
+        assertEquals(fileBytes.size.toLong(), uploaded.bytes.size.toLong())
+        assertContentEquals(fileBytes.toList(), uploaded.bytes.toList())
     }
 
     @Test

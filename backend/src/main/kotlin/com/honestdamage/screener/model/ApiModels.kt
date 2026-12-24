@@ -94,38 +94,42 @@ data class SurveyAnswer(
  * оттуда ΔТ и ΔL для формулы износа п. 4.1, а по приложению 8 та же категория
  * выбирает Кс для стоимости годных остатков (п. 5.6). Без категории износ
  * считается как `null` с finding, а не «на глаз».
+ *
+ * `wireName` — то же значение, что `SerialName`, для запросов к справочнику:
+ * совпадение проверяется тестом, потому что расхождение здесь молча подставило бы
+ * не ту группу ΔТ/ΔL.
  */
 @Serializable
-enum class VehicleCategory {
+enum class VehicleCategory(val wireName: String) {
     @SerialName("passenger")
-    PASSENGER,
+    PASSENGER("passenger"),
 
     @SerialName("truck")
-    TRUCK,
+    TRUCK("truck"),
 
     @SerialName("bus")
-    BUS,
+    BUS("bus"),
 
     @SerialName("trolleybus_tram")
-    TROLLEYBUS_TRAM,
+    TROLLEYBUS_TRAM("trolleybus_tram"),
 
     @SerialName("trailer_truck")
-    TRAILER_TRUCK,
+    TRAILER_TRUCK("trailer_truck"),
 
     @SerialName("trailer_passenger")
-    TRAILER_PASSENGER,
+    TRAILER_PASSENGER("trailer_passenger"),
 
     @SerialName("motorcycle")
-    MOTORCYCLE,
+    MOTORCYCLE("motorcycle"),
 
     @SerialName("moped")
-    MOPED,
+    MOPED("moped"),
 
     @SerialName("special")
-    SPECIAL,
+    SPECIAL("special"),
 
     @SerialName("bicycle")
-    BICYCLE,
+    BICYCLE("bicycle"),
 }
 
 @Serializable
@@ -142,8 +146,10 @@ data class CaseDetails(
     // Категории (вид) ТС по приложению 4 к п. 46: без неё ΔТ и ΔL не выбираются.
     val vehicleCategory: VehicleCategory? = null,
     // Пробег ТС на дату ДТП в километрах (п. 26): `mileageKm` — значение из
-    // документа пользователя; при null калькулятор обязан взять Пр из
-    // приложения 7 (в seed ещё нет) либо отдать null с finding.
+    // документа пользователя. В формуле п. 4.1 `Пр` в тысячах километров, поэтому
+    // километры делятся на 1000. При null калькулятор обязан взять расчётный пробег
+    // из приложения 7 (seed `V12`, строки `needs_verification` — в расчёт не берутся)
+    // либо отдать null с finding: выбор столбца таблицы требует режима использования ТС.
     val mileageKm: Int? = null,
 )
 

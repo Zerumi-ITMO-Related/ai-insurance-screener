@@ -252,7 +252,8 @@ async def analyze(file: UploadFile = File(...)) -> JSONResponse:
   for observation in observations:
     if observation.part_status != "assigned":
       findings.append(f"повреждение «{observation.damage_class}» не привязано к детали: "
-                      f"{observation.unresolved_reason} (IoU {observation.iou})")
+                      f"{observation.unresolved_reason} "
+                      f"(доля на детали {observation.containment}, IoU {observation.iou})")
 
   return JSONResponse({
     "status": status,
@@ -290,19 +291,35 @@ def _read_json(path: Path) -> dict:
     return json.load(handle)
 
 
+def _json_number(value, digits: int | None = 4):
+  """Граница ответа: скаляры numpy (np.float32, np.int64) не сериализуются в JSON.
+
+  Числа наблюдения обязаны уходить из сервиса python-типами, иначе кадр с
+  находкой даёт 500 вместо отчёта.
+  """
+  if value is None:
+    return None
+  if hasattr(value, "item"):
+    value = value.item()
+  if isinstance(value, bool) or isinstance(value, int):
+    return value
+  return round(float(value), digits)
+
+
 def _as_dict(observation) -> dict:
   return {
     "damage_class": observation.damage_class,
-    "damage_score": observation.damage_score,
+    "damage_score": _json_number(observation.damage_score),
     "part": observation.part,
-    "part_score": observation.part_score,
+    "part_score": _json_number(observation.part_score),
     "part_status": observation.part_status,
     "unresolved_reason": observation.unresolved_reason,
-    "iou": observation.iou,
-    "overlap_px": observation.overlap_px,
-    "area_frame_px": observation.area_frame_px,
+    "containment": _json_number(observation.containment),
+    "iou": _json_number(observation.iou),
+    "overlap_px": _json_number(observation.overlap_px, 0),
+    "area_frame_px": _json_number(observation.area_frame_px, 0),
     "area_sqm": observation.area_sqm,
-    "frame_ratio": observation.frame_ratio,
-    "box": {"x": observation.box[0], "y": observation.box[1],
-            "w": observation.box[2], "h": observation.box[3]},
+    "frame_ratio": _json_number(observation.frame_ratio),
+    "box": {"x": _json_number(observation.box[0], 2), "y": _json_number(observation.box[1], 2),
+            "w": _json_number(observation.box[2], 2), "h": _json_number(observation.box[3], 2)},
   }
