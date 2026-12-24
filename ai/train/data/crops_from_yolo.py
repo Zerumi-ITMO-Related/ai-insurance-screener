@@ -1,8 +1,10 @@
 """Кропы для severity-классификатора: YOLO-экспорт → ImageFolder по категориям сложности.
 
 Метки берёт из configs/severity.yaml (класс датасета → категория 1/2/3 по
-приложению 3 Положения 755-П). Класс без maps — остановка со списком: метку
-нельзя додумывать. На выходе `ai/data/severity/{train,val,test}/cat{N}/*.jpg`.
+приложению 3 Положения 755-П). Класс из `no_severity_label` пропускается с
+счётчиком: вид повреждения (приложение 2) метку тяжести не даёт, додумывать её
+нельзя. Класс вне карты и вне этого списка — остановка со списком.
+На выходе `ai/data/severity/{train,val,test}/cat{N}/*.jpg`.
 """
 
 from __future__ import annotations
@@ -75,13 +77,16 @@ def main() -> None:
     die(f"Нет {data_yaml} — сначала python ai/train/data/download.py --dataset severity")
 
   config = load_yaml(CONFIGS_DIR / "severity.yaml")
-  exact, prefixes = config.get("exact_map") or {}, config.get("prefix_map") or {}
+  exact = {str(key).strip().lower(): str(value) for key, value in (config.get("exact_map") or {}).items()}
+  prefixes = {str(key).strip().lower(): str(value) for key, value in (config.get("prefix_map") or {}).items()}
+  unlabeled_names = {str(name).strip().lower() for name in (config.get("no_severity_label") or [])}
   names = read_names(data_yaml)
   if not names:
     die(f"В {data_yaml} нет поля names со списком классов — экспорт не похож на YOLO: проверь структуру")
 
   counts: Counter[str] = Counter()
   unmapped: Counter[str] = Counter()
+  unlabeled: Counter[str] = Counter()
   skipped: Counter[str] = Counter()
 
   found_splits: list[str] = []
@@ -112,7 +117,10 @@ def main() -> None:
           continue
         category = category_of(name, exact, prefixes)
         if category is None:
-          unmapped[name] += 1
+          if name.strip().lower() in unlabeled_names:
+            unlabeled[name] += 1
+          else:
+            unmapped[name] += 1
           continue
         xc, yc, w, h = (float(v) for v in parts[1:5])
         pad_x, pad_y = w * args.pad, h * args.pad
@@ -137,13 +145,17 @@ def main() -> None:
 
   if unmapped:
     die(
-      "Эти классы датасета не маппятся в категории сложности приложения 3 — "
-      "добавь их в configs/severity.yaml (exact_map) и повтори:\n"
+      "Эти классы датасета ни в exact_map/prefix_map, ни в no_severity_label — "
+      "реши их в configs/severity.yaml (метку тяжести додумывать нельзя: если класс "
+      "о тяжести молчит, добавь его в no_severity_label) и повтори:\n"
       + "\n".join(f"  {name}: {n}" for name, n in sorted(unmapped.items()))
     )
 
   if not counts:
-    die("Ни одного кропа: проверь структуру экспорта и configs/severity.yaml")
+    die(
+      "Ни одного кропа: в этом экспорте нет graded-классов (minor-*/moderate-*/severe-*) "
+      "или все они отброшены как мелкие — проверь структуру экспорта и configs/severity.yaml"
+    )
 
   report = {
     "source": str(src),
@@ -153,14 +165,26 @@ def main() -> None:
     "crops": dict(counts),
     "skipped": dict(skipped),
     "unmapped_classes": dict(unmapped),
+    "unlabeled_classes": dict(unlabeled),
     "pad": args.pad,
     "min_side": args.min_side,
   }
   dump_json(SEVERITY_DIR / "report.json", report)
   print(f"Кропов: {dict(counts)}")
+  if unlabeled:
+    print(
+      "Без метки тяжести (не попали в выборку, метку по виду повреждения не подставляем): "
+      + ", ".join(f"{name}: {n}" for name, n in sorted(unlabeled.items()))
+    )
   if skipped:
     print(f"Пропущено: {dict(skipped)}")
-  train = sum(v for k, v in counts.items() if k.startswith("train/"))
+  train_per_class = {c: sum(v for k, v in counts.items() if k.startswith("train/") and k.endswith(f"/{c}")) for c in ("cat1", "cat2", "cat3")}
+  empty = [c for c, n in train_per_class.items() if n == 0]
+  if empty:
+    die(
+      "В train нет кропов для " + ", ".join(empty) + ": обучение трёхклассового severity невозможно. "
+      "Проверь graded-классы датасета — либо в этом экспорте категории 1/2/3 не представлены"
+    )
   per_class = {c: sum(v for k, v in counts.items() if k.endswith(f"/{c}")) for c in ("cat1", "cat2", "cat3")}
   if per_class and min(per_class.values()) * 5 < max(per_class.values()):
     print(f"Дисбаланс классов: {per_class} — при обучении включать взвешенную функцию потерь")

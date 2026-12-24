@@ -1,0 +1,29 @@
+{
+  "crops": {
+    "test/cat1": 4,
+    "test/cat2": 4,
+    "test/cat3": 4,
+    "train/cat1": 4,
+    "train/cat2": 4,
+    "train/cat3": 4,
+    "val/cat1": 4,
+    "val/cat2": 4,
+    "val/cat3": 4
+  },
+  "labels": "категории сложности 1/2/3 по приложению 3 Положения ЦБ РФ № 755-П",
+  "map_status": "provisional — карта из docs/ai-damage-research-notes.md §5, окончательная со справочником методики",
+  "min_side": 24,
+  "pad": 0.1,
+  "skipped": {},
+  "source": "sevtest",
+  "splits_found": [
+    "train",
+    "val",
+    "test"
+  ],
+  "unlabeled_classes": {
+    "dent": 12,
+    "glass shatter": 12
+  },
+  "unmapped_classes": {}
+}

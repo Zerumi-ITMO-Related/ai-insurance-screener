@@ -32,6 +32,10 @@ class CvAssessmentBuilderTest {
         iou: Double = 0.042,
         unresolvedReason: String? = null,
         areaSqm: Double? = null,
+        severity: Int? = null,
+        severityConfidence: Double? = null,
+        severityDefinition: String? = null,
+        severityReason: String? = null,
     ): AiObservationWire = AiObservationWire(
         damageClass = damageClass,
         damageScore = 0.87,
@@ -45,6 +49,10 @@ class CvAssessmentBuilderTest {
         areaFramePx = 5_200,
         areaSqm = areaSqm,
         frameRatio = 0.013,
+        severity = severity,
+        severityConfidence = severityConfidence,
+        severityDefinition = severityDefinition,
+        severityReason = severityReason,
         box = AiBoxWire(x = 120.0, y = 300.0, w = 210.0, h = 60.0),
     )
 
@@ -222,6 +230,93 @@ class CvAssessmentBuilderTest {
         assertTrue(area != null && area.compareTo(BigDecimal("0.30")) == 0, area?.toPlainString() ?: "площадь null")
         // BigDecimal(Double) дал бы 0.2999999999999999888… и сдвинул границу 0,30 на «ремонт».
         assertTrue(BigDecimal(0.30).compareTo(BigDecimal("0.30")) < 0)
+    }
+
+    @Test
+    fun `категория сложности проходит в пункт отчёта и в позицию калькулятора`() {
+        val result = build(
+            photo(
+                "bumper.jpg",
+                listOf(
+                    observation(
+                        "dent",
+                        severity = 2,
+                        severityConfidence = 0.81,
+                        severityDefinition = "сложные деформации с образованием складок",
+                    ),
+                ),
+            ),
+        )
+
+        assertEquals("2", result.assessment.damageItems?.single()?.complexityCategory)
+        assertEquals(2, result.positions.single().complexityCategory)
+        val line = evidence(result, 0)
+        assertTrue(line.contains("категория сложности: 2"), line)
+        assertTrue(line.contains("0.810"), "уверенность обязана быть видна: $line")
+        assertTrue(line.contains("складок"), "формулировка справочника обязана быть видна: $line")
+        // Этап [4] заявляется в метке модели только когда severity действительно отдала число.
+        assertEquals("damage-seg + parts-seg + severity (ONNX, этапы [0..4])", result.assessment.model)
+        assertNull(description(result, "cv-severity-missing-1"))
+    }
+
+    @Test
+    fun `без категории сложности позиция не считается и причина названа текстом сервиса`() {
+        val result = build(
+            photo(
+                "tiny.jpg",
+                listOf(observation("dent", severityReason = "кроп 12×10 px меньше 24 px")),
+            ),
+        )
+
+        assertNull(result.assessment.damageItems?.single()?.complexityCategory)
+        assertNull(result.positions.single().complexityCategory)
+        val finding = result.findings.single { it.id == "cv-severity-missing-1" }
+        assertEquals(FindingSeverity.MEDIUM, finding.severity)
+        assertTrue(finding.description.contains("кроп 12×10 px меньше 24 px"), finding.description)
+        assertTrue(finding.description.contains("не считается"), finding.description)
+        assertTrue(
+            evidence(result, 0).contains("категория сложности не определена"),
+            evidence(result, 0),
+        )
+        assertEquals("damage-seg + parts-seg (ONNX, этапы [0..3])", result.assessment.model)
+    }
+
+    @Test
+    fun `три позиции с одной причиной — один finding, а не три одинаковых`() {
+        val result = build(
+            photo(
+                "front.jpg",
+                listOf(
+                    observation("dent", severityReason = "severity-модели нет"),
+                    observation("scratch", severityReason = "severity-модели нет"),
+                ),
+            ),
+            photo("hood.jpg", listOf(observation("crack", part = "hood", severityReason = "severity-модели нет"))),
+        )
+
+        val findings = result.findings.filter { it.id.startsWith("cv-severity-missing") }
+        assertEquals(1, findings.size, "группировка обязана идти по причине: ${findings.map { it.id }}")
+        assertTrue(findings.single().description.contains("Вмятина"), findings.single().description)
+        assertTrue(findings.single().description.contains("Риска"), findings.single().description)
+        assertTrue(findings.single().description.contains("Трещина"), findings.single().description)
+        assertTrue(findings.single().description.contains("hood.jpg"), findings.single().description)
+    }
+
+    @Test
+    fun `категория вне словаря 1, 2, 3 не используется и названа отдельно`() {
+        val result = build(
+            photo(
+                "odd.jpg",
+                listOf(observation("dent", severity = 4, severityConfidence = 0.99, severityReason = null)),
+            ),
+        )
+
+        assertNull(result.assessment.damageItems?.single()?.complexityCategory)
+        assertNull(result.positions.single().complexityCategory)
+        val finding = result.findings.single { it.id == "cv-severity-out-of-range-1" }
+        assertTrue(finding.description.contains("категорию 4"), finding.description)
+        assertTrue(finding.description.contains("не использовано"), finding.description)
+        assertTrue(evidence(result, 0).contains("вне словаря 1/2/3"), evidence(result, 0))
     }
 
     @Test

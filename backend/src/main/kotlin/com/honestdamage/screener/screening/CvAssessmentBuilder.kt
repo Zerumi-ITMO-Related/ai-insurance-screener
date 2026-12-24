@@ -27,6 +27,12 @@ data class ObservationOnPhoto(val observation: AiObservationWire, val photo: Ana
  */
 object CvAssessmentBuilder {
     const val MODEL_LABEL = "damage-seg + parts-seg (ONNX, этапы [0..3])"
+    /** Метка меняется только когда severity действительно отдала категорию: без её
+     *  графа отчёт не может называть себя этапом [4]. */
+    const val MODEL_LABEL_WITH_SEVERITY = "damage-seg + parts-seg + severity (ONNX, этапы [0..4])"
+
+    /** Словарь категорий приложения 3: значение вне него — не категория, а брак ответа. */
+    private val COMPLEXITY_CATEGORIES = setOf(1, 2, 3)
 
     /**
      * Класс CarDD → термины закрытого словаря видов повреждения (приложение 2 к п. 46).
@@ -114,10 +120,9 @@ object CvAssessmentBuilder {
                 // Термин closed-словаря: одиночный кандидат из таблицы выше. Класс с
                 // несколькими терминами, как и `tire flat`, остаётся без термина.
                 damageType = methodologyTerm(observation.damageClass),
-                // Категория сложности — из справочника `methodology_complexity_category`,
-                // а не из кода: слой чтения справочника ещё не написан, поэтому позиция
-                // остаётся с null, а не с категорией «по классу датасета».
-                complexityCategory = null,
+                // Категория сложности — измерение severity-классификатора, а не класс
+                // датасета: без неё позиция остаётся null, и нормо-час не выбирается.
+                complexityCategory = complexityCategoryOf(observation)?.toString(),
                 damageClass = observation.damageClass,
                 evidence = evidenceOf(onPhoto),
             )
@@ -130,9 +135,9 @@ object CvAssessmentBuilder {
                 // а не подставляется первая подряд.
                 part = observation.part.takeIf { observation.partStatus == "assigned" },
                 damageTerm = methodologyTerm(observation.damageClass),
-                // Категория сложности — измерение severity-классификатора, а не класс
-                // датасета: без него калькулятор отдаёт позицию с null.
-                complexityCategory = null,
+                // Категория сложности — то же измерение, что и в позиции отчёта: площадь
+                // и категория берутся из одной позиции, а не вычисляются дважды.
+                complexityCategory = complexityCategoryOf(observation),
                 // Площадь в м² — null до калибровки по масштабной линейке. `toString()`
                 // обязателен: BigDecimal(Double) берёт двоичное значение двоичного числа
                 // и 0,30 превращает в 0.2999999999999999944, что сдвигает границу 0,30.
@@ -153,7 +158,13 @@ object CvAssessmentBuilder {
 
         return AiAnalysisResult.Complete(
             assessment = AIAssessment(
-                model = MODEL_LABEL,
+                // Метка отражает то, что реально отдало числа: без категории severity
+                // этап [4] в отчёте не заявляется.
+                model = if (observations.any { complexityCategoryOf(it.observation) != null }) {
+                    MODEL_LABEL_WITH_SEVERITY
+                } else {
+                    MODEL_LABEL
+                },
                 damageVerdict = verdict,
                 // Агрегата уверенности у «вердикта» нет: это счётчик наблюдений, а не
                 // утверждение модели с вероятностью.
@@ -205,6 +216,7 @@ object CvAssessmentBuilder {
             damageLine,
             "уверенность damage-модели: ${decimal(observation.damageScore)}",
             binding,
+            severityLine(observation),
             "площадь в кадре: ${observation.areaFramePx} px (${decimal(observation.frameRatio)} доли кадра); " +
                 "площадь в м² не отдаётся — калибровки пиксель → м² по масштабной линейке (приложение 1) нет",
             "снимок «${onPhoto.photo.attachment.name}» ${image.width}×${image.height} px, " +
@@ -243,6 +255,46 @@ object CvAssessmentBuilder {
                     description = "класс CV «$damageClass» покрывает несколько терминов приложения 2 " +
                         "(${termCandidates(damageClass).joinToString(" / ")}): нормо-час по такой позиции " +
                         "не выбирается, термин обязан определить эксперт.",
+                    severity = FindingSeverity.MEDIUM,
+                )
+            }
+
+        // Категория сложности — второе из двух чисел, по которым берётся нормо-час
+        // (строка приложения 3 = площадь × категория). Группировка по причине, а не по
+        // наблюдению: три позиции с одной причиной — один finding, а не три одинаковых.
+        // Категория вне словаря (severity != null, но не 1/2/3) имеет отдельный finding
+        // ниже — в группе «не определена» она удвоила бы одно и то же замечание.
+        observations.filter { it.observation.severity == null }
+            .groupBy { severityAbsenceReason(it.observation) }
+            .entries
+            .toList()
+            .forEachIndexed { index, entry ->
+                val reason = entry.key
+                val group = entry.value
+                val where = group.joinToString(", ") {
+                    "${methodologyTermOrClass(it.observation)} на «${it.photo.attachment.name}»"
+                }
+                findings += ScreeningFinding(
+                    id = "cv-severity-missing-${index + 1}",
+                    title = "Категория сложности не определена",
+                    description = "$where: $reason. Нормо-час приложения 3 выбирается по площади " +
+                        "и категории сложности, поэтому по таким позициям он не считается: категорию " +
+                        "обязан дать severity-классификатор (этап [4]) или определить эксперт.",
+                    severity = FindingSeverity.MEDIUM,
+                )
+            }
+
+        // Категория вне словаря 1/2/3: позиция не считается, и это отдельный finding —
+        // молча отбросить значение значило бы потерять брак ответа сервиса.
+        observations.filter { it.observation.severity != null && complexityCategoryOf(it.observation) == null }
+            .forEachIndexed { index, onPhoto ->
+                findings += ScreeningFinding(
+                    id = "cv-severity-out-of-range-${index + 1}",
+                    title = "CV вернул категорию вне словаря методики",
+                    description = "Сервис вернул категорию ${onPhoto.observation.severity} для " +
+                        "${methodologyTermOrClass(onPhoto.observation)} на снимке " +
+                        "«${onPhoto.photo.attachment.name}», а словарь приложения 3 — 1, 2, 3. " +
+                        "Значение не использовано: нормо-час по нему не выбирается.",
                     severity = FindingSeverity.MEDIUM,
                 )
             }
@@ -296,6 +348,26 @@ object CvAssessmentBuilder {
         UNRESOLVED_REASONS[observation.unresolvedReason]
             ?: observation.unresolvedReason
             ?: "причина не указана"
+
+    /** Категория сложности: только значение из словаря приложения 3, иначе null. */
+    private fun complexityCategoryOf(observation: AiObservationWire): Int? =
+        observation.severity?.takeIf { it in COMPLEXITY_CATEGORIES }
+
+    private fun severityAbsenceReason(observation: AiObservationWire): String =
+        observation.severityReason
+            ?: observation.severity?.let { "сервис вернул категорию $it вне словаря 1/2/3" }
+            ?: "severity-классификатор не вернул категорию"
+
+    /** Строка аудита позиции: категория с уверенностью, либо причина, почему её нет. */
+    private fun severityLine(observation: AiObservationWire): String {
+        val category = complexityCategoryOf(observation)
+        if (category != null) {
+            val definition = observation.severityDefinition?.let { " — ${it}" } ?: ""
+            return "категория сложности: $category (уверенность ${decimal(observation.severityConfidence ?: 0.0)}, " +
+                "severity-классификатор по кропу$definition; приложение 3 к п. 46)"
+        }
+        return "категория сложности не определена: ${severityAbsenceReason(observation)}"
+    }
 
     /** Термин методики, только когда классу соответствует ровно один термин словаря. */
     private fun methodologyTerm(damageClass: String): String? =

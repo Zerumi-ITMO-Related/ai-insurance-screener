@@ -45,6 +45,13 @@ data class AiObservationWire(
     /** Всегда `null` у сервиса: калибровки пиксель → м² нет, площадь в м² выдумана. */
     @SerialName("area_sqm") val areaSqm: Double? = null,
     @SerialName("frame_ratio") val frameRatio: Double = 0.0,
+    /** Категория сложности 1/2/3 по приложению 3; `null` — классификатора нет или он не решил. */
+    val severity: Int? = null,
+    @SerialName("severity_confidence") val severityConfidence: Double? = null,
+    /** Формулировка категории дословно из seed'а `methodology_complexity_category`. */
+    @SerialName("severity_definition") val severityDefinition: String? = null,
+    /** Почему категории нет: текст сервиса, а не догадка сборки отчёта. */
+    @SerialName("severity_reason") val severityReason: String? = null,
     val box: AiBoxWire,
 )
 

@@ -69,6 +69,15 @@ class Observation:
     """`None` всегда: калибровки пиксель → м² нет, а без неё площадь в м² выдумана."""
     frame_ratio: float
     box: tuple[float, float, float, float]
+    severity: int | None = None
+    """Категория сложности 1/2/3 по приложению 3. Заполняет сервис, если граф
+    severity есть; `None` — классификатора нет, и нормо-час по позиции не считается."""
+    severity_confidence: float | None = None
+    """Уверенность модели в категории, 0…1. Ниже порога — находка, а не молчание."""
+    severity_definition: str | None = None
+    """Формулировка категории дословно из seed'а `methodology_complexity_category`."""
+    severity_reason: str | None = None
+    """Почему категории нет: причина, а не догадка читателя."""
 
 
 @dataclass(frozen=True)

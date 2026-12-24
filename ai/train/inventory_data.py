@@ -181,25 +181,32 @@ def cardd_raw_report(root: Path) -> dict:
 def severity_map_report(raw_names: list[str]) -> dict:
   """Покрытие классов severity-картой из configs/severity.yaml.
 
-  `train_severity.py` и `crops_from_yolo.py` останавливаются на классе без maps,
-  поэтому «немаппится» здесь = прогон не запустится, и это надо увидеть до него.
+  `train_severity.py` и `crops_from_yolo.py` останавливаются на классе, которого
+  нет ни в exact_map/prefix_map, ни в no_severity_label, поэтому «unmapped» здесь
+  = прогон не запустится, и это надо увидеть до него. Класс из
+  no_severity_label — не ошибка: он без метки тяжести и в выборку R4 не идёт.
   """
   if not SEVERITY_MAP_PATH.exists():
     die(f"Нет карты {SEVERITY_MAP_PATH}")
   payload = load_yaml(SEVERITY_MAP_PATH)
   exact = {str(key).lower(): str(value) for key, value in (payload.get("exact_map") or {}).items()}
   prefixes = {str(key).lower(): str(value) for key, value in (payload.get("prefix_map") or {}).items()}
+  unlabeled_names = {str(name).strip().lower() for name in (payload.get("no_severity_label") or [])}
   mapped: dict[str, str] = {}
+  unlabeled: list[str] = []
   unmapped: list[str] = []
   for name in raw_names:
     category = category_of(name, exact, prefixes)
-    if category is None:
-      unmapped.append(name)
-    else:
+    if category is not None:
       mapped[name] = category
+    elif name.strip().lower() in unlabeled_names:
+      unlabeled.append(name)
+    else:
+      unmapped.append(name)
   return {
     "classes": len(raw_names),
     "mapped": len(mapped),
+    "no_severity_label": unlabeled,
     "unmapped": unmapped,
     "categories_covered": sorted(set(mapped.values())),
   }
@@ -347,12 +354,15 @@ def verdicts(report: dict) -> tuple[list[str], list[str], list[str]]:
       missing.append("severity: экспорт Roboflow лежит, кропов нет → crops_from_yolo.py --src <путь>")
     else:
       missing.append(
-        "severity: нет ai/data/severity-raw → Roboflow-экспорт 19 классов (download.py --dataset severity"
-        " или --from <zip>) + crops_from_yolo.py"
+        "severity: нет ai/data/severity-raw → graded-экспорт Roboflow 19 классов "
+        "(universe.roboflow.com/car-damage-detection-cardd/car-damage-severity-detection-cardd, "
+        "Export dataset → YOLO darknet; скачивание в download.py не встроено: "
+        "download.py --dataset severity --from <zip>) + crops_from_yolo.py"
       )
   if report["severity_map"].get("unmapped"):
     missing.append(
-      "severity: карта configs/severity.yaml не покрывает классы " + ", ".join(report["severity_map"]["unmapped"])
+      "severity: классы вне карты и вне no_severity_label в configs/severity.yaml — "
+      + ", ".join(report["severity_map"]["unmapped"])
       + " — прогон остановится на них, карту правит человек"
     )
   if not report["methodology"]["found"]:

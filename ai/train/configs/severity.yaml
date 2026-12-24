@@ -7,8 +7,23 @@
 # возможна только после того, как справочник методики получит human_verified.
 # Поэтому train_severity.py требует флаг --confirm-provisional-map.
 #
-# Класс без maps попадает в список «немаппится» и скрипт останавливается —
-# метку нельзя додумывать.
+# Источник классов измерен 2026-12-24 по странице проекта
+# universe.roboflow.com/car-damage-detection-cardd/car-damage-severity-detection-cardd
+# (Object Detection, 2,5k изображений, 2 версии датасета, «Classes (19)»):
+#   crack, scratch, dent, scratches, car-part-crack, detachment, flat-tire,
+#   glass shatter, glass-crack, lamp broken, lamp-crack, minor-deformation,
+#   minor-scratches, moderate-deformation, paint-chips, scr, severe-deformation,
+#   side-mirror-crack, tire flat
+# В списке страницы «scrsevere-deformation» читается слитно — это два класса
+# (`scr` и `severe-deformation`), их 19, как и обещает страница. Экспорт обязан
+# дать ровно эти имена в data.yaml: расхождение ловит crops_from_yolo.py.
+#
+# Метку тяжести даёт только graded-часть списка (minor-*/moderate-*/severe-) и
+# три класса разрушения/отрыва. Остальные классы о тяжести молчат: вид
+# повреждения — это приложение 2, а категория сложности — про форму деформации
+# («несложные деформации на простых поверхностях» / «складки, вытяжка» /
+# «излом рёбер жёсткости»), поэтому подставлять категорию по виду повреждения
+# нельзя. Такие классы идут в no_severity_label и в выборку R4 не попадают.
 
 classes:
   0: cat1
@@ -17,25 +32,33 @@ classes:
 
 # Точные совпадения имён классов (как в экспорте Roboflow/Ultralytics).
 exact_map:
-  dent: cat2
-  scratch: cat2
-  crack: cat2
-  glass-shatter: cat3
-  glass_shatter: cat3
-  glass shatter: cat3
-  lamp-broken: cat3
-  lamp_broken: cat3
-  tire-flat: cat3
-  flat-tire: cat3
+  minor-deformation: cat1
+  minor-scratches: cat1
+  moderate-deformation: cat2
+  severe-deformation: cat3
   detachment: cat3
   glass-crack: cat3
-  moderate-deformation: cat2
-  moderate-dent: cat2
-  moderate-scratch: cat2
-  paint-chips: cat1
+  flat-tire: cat3
 
 # Правила по префиксу, когда у датасета есть graded-классы (minor-*, moderate-*).
 prefix_map:
   minor-: cat1
   moderate-: cat2
   severe-: cat3
+
+# Классы без метки тяжести: пропускаются с счётчиком, а не останавливают прогон.
+# Класс вне exact_map, prefix_map и этого списка — остановка со списком: метку
+# нельзя додумывать.
+no_severity_label:
+  - crack
+  - scratch
+  - scratches
+  - dent
+  - car-part-crack
+  - glass shatter
+  - lamp broken
+  - lamp-crack
+  - paint-chips
+  - scr
+  - side-mirror-crack
+  - tire flat
