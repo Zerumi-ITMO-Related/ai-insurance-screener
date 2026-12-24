@@ -181,6 +181,16 @@ function documentLabel(kind: DocumentKind): string {
   return labels[kind];
 }
 
+async function screeningErrorMessage(response: Response): Promise<string> {
+  try {
+    const body = (await response.json()) as { error?: { code?: string; message?: string } };
+    if (body?.error?.message) return body.error.message;
+  } catch {
+    // Тело не JSON (прокси, таймаут): остаётся код статуса.
+  }
+  return `Сервис вернул ${response.status}`;
+}
+
 export async function analyzeCase(payload: ScreeningPayload): Promise<ScreeningReport> {
   if (!API_BASE_URL) return analyzeCaseLocally(payload);
 
@@ -190,8 +200,25 @@ export async function analyzeCase(payload: ScreeningPayload): Promise<ScreeningR
   formData.append('attachments', JSON.stringify(payload.attachments.map((attachment) => ({ name: attachment.file.name, kind: attachment.kind }))));
   payload.attachments.forEach((attachment) => formData.append('files', attachment.file, attachment.file.name));
 
-  const response = await fetch(`${API_BASE_URL}/api/screenings/analyze`, { method: 'POST', body: formData });
-  if (!response.ok) throw new Error(`Screening API returned ${response.status}`);
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}/api/screenings/analyze`, { method: 'POST', body: formData });
+  } catch (error) {
+    // Сервис недоступен: считаем отчёт локально, чтобы сценарий не обрывался на последнем шаге.
+    console.warn('Could not reach the screening API; using the local fallback.', error);
+    return analyzeCaseLocally(payload);
+  }
+
+  // Ошибку валидатора (4xx) подменять локальным отчётом нельзя: запрос отвергнут, и
+  // локальный расчёт показал бы выводы, которых сервис не делал. 5xx — сбой сервиса,
+  // там локальный отчёт честно помечен как demoMode.
+  if (!response.ok) {
+    if (response.status >= 500) {
+      console.warn('Screening API failed; using the local fallback.', response.status);
+      return analyzeCaseLocally(payload);
+    }
+    throw new Error(await screeningErrorMessage(response));
+  }
   return (await response.json()) as ScreeningReport;
 }
 
