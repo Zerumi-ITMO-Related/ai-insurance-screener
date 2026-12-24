@@ -26,6 +26,9 @@ services:
       DATABASE_URL: jdbc:postgresql://db:5432/${POSTGRES_DB:-insurance_screener}
       DATABASE_USER: ${POSTGRES_USER:-screener}
       DATABASE_PASSWORD: ${POSTGRES_PASSWORD:-change-me-local-only}
+      # Внутри контейнера обязан слушать 0.0.0.0, иначе docker-proxy не дойдёт до
+      # приложения; наружу порт публикуется только на 127.0.0.1 (см. ports ниже).
+      HOST: ${HOST:-0.0.0.0}
       PORT: 8080
       CORS_ALLOWED_HOSTS: ${CORS_ALLOWED_HOSTS:-localhost:5173,127.0.0.1:5173}
       # HTTP-клиент к AI-сервису. Пустое значение = AI не подключён: отчёт

@@ -37,7 +37,7 @@ import java.io.IOException
 
 fun main() {
     val config = AppConfig.fromEnvironment()
-    embeddedServer(Netty, port = config.port) {
+    embeddedServer(Netty, host = config.host, port = config.port) {
         module(config)
     }.start(wait = true)
 }

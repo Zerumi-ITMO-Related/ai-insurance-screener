@@ -1,6 +1,9 @@
 package com.honestdamage.screener.config
 
 data class AppConfig(
+    // Локальный адрес по умолчанию: без аутентификации backend нельзя поднимать на весь
+    // сетевой интерфейс (0.0.0.0), а `embeddedServer(port = …)` именно так и делает.
+    val host: String = "127.0.0.1",
     val port: Int = 8080,
     val databaseUrl: String = "jdbc:postgresql://localhost:5432/insurance_screener",
     val databaseUser: String = "screener",
@@ -20,6 +23,7 @@ data class AppConfig(
     companion object {
         fun fromEnvironment(environment: Map<String, String> = System.getenv()): AppConfig =
             AppConfig(
+                host = environment["HOST"]?.trim()?.takeIf { it.isNotEmpty() } ?: "127.0.0.1",
                 port = environment["PORT"]?.toIntOrNull() ?: 8080,
                 databaseUrl = environment["DATABASE_URL"]
                     ?: "jdbc:postgresql://localhost:5432/insurance_screener",
