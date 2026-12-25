@@ -14,20 +14,21 @@
    логиты расходятся не больше порога — расхождение значит, что препроцессинг
    сервиса и обучающий препроцессинг разные, и это видно здесь, а не в проде.
 
-Препроцессинг в сайдекаре описан числоми, потому что `ai/service/app.py` обязан
+Препроцессинг в сайдекаре описан числами, потому что `ai/service/app.py` обязан
 повторить его ровно: RGB, кроп с запасом `pad_ratio`, resize до `imgsz`, /255,
 ImageNet mean/std. Отдельная причина: порядок столбцов выхода — это `classes` из
 чекпоинта, то есть порядок каталогов `ImageFolder` (алфавитный), а не порядок
 упоминания в конфиге.
 
 Использование:
-  python ai/train/export_severity_onnx.py                       # severity_best.pt
-  python ai/train/export_severity_onnx.py --weights runs/severity/R1/weights/best.pt
+  python ai/train/export_severity_onnx.py                 # ai/weights/severity.pt — его пишет train_severity.py
+  python ai/train/export_severity_onnx.py --weights ai/weights/severity.pt --images 15
 """
 
 from __future__ import annotations
 
 import argparse
+import inspect
 import sys
 import time
 from pathlib import Path
@@ -44,7 +45,7 @@ from common import (
   sha256_file,
 )
 
-DEFAULT_WEIGHTS = WEIGHTS_DIR / "severity_best.pt"
+DEFAULT_WEIGHTS = WEIGHTS_DIR / "severity.pt"
 # Совпадает с константами сервиса (`ai/service/app.py`): изменение здесь без
 # изменения там молча смещает категории на кадре другого размера.
 SEVERITY_PAD_RATIO = 0.10
@@ -67,13 +68,17 @@ def pick_crops(data: Path, count: int) -> list[Path]:
 
 
 def crop_tensor(image_path: Path, imgsz: int):
-  """Кроп → NCHW ровно так, как его соберёт сервис: RGB, /255, ImageNet norm."""
+  """Кроп → NCHW ровно так, как его соберёт сервис: RGB, resize BILINEAR, /255, ImageNet norm.
+
+  Порядок важен: PIL принимает только uint8, а resize обязан стоять до нормализации —
+  torchvision Resize на PIL-изображении тоже интерполирует uint8 билинейно, и делённый
+  float дал бы другой пиксель и, значит, другую категорию сложности.
+  """
   import numpy
   from PIL import Image
 
-  array = numpy.asarray(Image.open(image_path).convert("RGB")).astype(numpy.float32) / 255.0
-  array = Image.fromarray(array).resize((imgsz, imgsz))
-  array = numpy.asarray(array).astype(numpy.float32)
+  image = Image.open(image_path).convert("RGB").resize((imgsz, imgsz))
+  array = numpy.asarray(image).astype(numpy.float32) / 255.0
   mean = numpy.array(IMAGENET_MEAN, dtype=numpy.float32)
   std = numpy.array(IMAGENET_STD, dtype=numpy.float32)
   return ((array - mean) / std).transpose(2, 0, 1)[numpy.newaxis, ...]
@@ -87,6 +92,7 @@ def main() -> int:
   parser.add_argument("--imgsz", type=int, help="переопределить размер из чекпоинта")
   parser.add_argument("--opset", type=int, default=17)
   parser.add_argument("--images", type=int, default=9, help="сколько кропов прогнать для контроля")
+  parser.add_argument("--allow-smoke", action="store_true", help="экспортить чекпоинт smoke-прогона (проверка пути, не артефакт)")
   args = parser.parse_args()
 
   weights = args.weights
@@ -99,9 +105,23 @@ def main() -> int:
     die("Нужен torch: pip install -r ai/train/requirements.txt")
 
   checkpoint = torch.load(weights, map_location="cpu", weights_only=False)
+  # Чекпоинт smoke-прогона (одна эпоха) экспортить под именем артефакта нельзя:
+  # реестр сервиса прочитал бы ai/exports/severity.onnx как настоящую модель и
+  # выдавал бы категорию сложности от необученной сети. Для проверки пути экспорт
+  # идёт под своим именем и с флагом smoke в сайдкаре.
+  if checkpoint.get("smoke"):
+    if not args.allow_smoke:
+      die(
+        f"{weights} — чекпоинт smoke-прогона (одна эпоха): экспорт под именем {args.name} дал бы "
+        "сервису необученную модель. Нужен полный прогон train_severity.py без --smoke; "
+        "для проверки пути есть --allow-smoke (пишет ai/exports/<name>-smoke.onnx)."
+      )
+    if not args.name.endswith("-smoke"):
+      args.name = f"{args.name}-smoke"
+  map_status = str(checkpoint.get("map_status") or "в чекпоинте нет: карта классов не подтверждена прогоном")
   state = checkpoint.get("state_dict", checkpoint)
   classes = list(checkpoint.get("classes") or SEVERITY_CLASSES)
-  if tuple(classes) != SEVERITY_CLASSES:
+  if tuple(classes) != tuple(SEVERITY_CLASSES):
     die(
       f"классы в чекпоинте {classes} ≠ {list(SEVERITY_CLASSES)}: порядок столбцов выхода и есть "
       "категория, экспорт с ним дал бы молча перепутанные категории"
@@ -118,15 +138,43 @@ def main() -> int:
   target_dir = ensure_dir(EXPORTS_DIR)
   target = target_dir / f"{args.name}.onnx"
   example = torch.zeros(1, 3, imgsz, imgsz)
-  torch.onnx.export(
-    model,
-    example,
-    str(target),
-    opset=args.opset,
-    input_names=["image"],
-    output_names=["logits"],
-    dynamic_axes={"image": {0: "batch"}, "logits": {0: "batch"}},
+  # Имя параметра opset менялось между версиями torch: в 2.7…2.9 это `opset`,
+  # в 2.16 — `opset_version`. Бокс и Mac на разных версиях обязаны экспортить одним
+  # скриптом, поэтому имя берут из сигнатуры, а в сайдекар пишут opset полученного
+  # файла, а не запрошенный.
+  opset_kwarg = next(
+    (key for key in ("opset", "opset_version") if key in inspect.signature(torch.onnx.export).parameters),
+    None,
   )
+  export_kwargs: dict = {
+    "input_names": ["image"],
+    "output_names": ["logits"],
+    "dynamic_axes": {"image": {0: "batch"}, "logits": {0: "batch"}},
+  }
+  if opset_kwarg is None:
+    print(f"! torch.onnx.export не принимает opset ({torch.__version__}): экспорт с opset по умолчанию версии torch")
+  else:
+    export_kwargs[opset_kwarg] = args.opset
+  torch.onnx.export(model, example, str(target), **export_kwargs)
+  exported_opset = args.opset
+  opset_note: str | None = None
+  try:
+    import onnx
+
+    exported_opset = max((item.version for item in onnx.load(str(target)).opset_import), default=args.opset)
+    if exported_opset != args.opset:
+      # На torch 2.16 понижение графа до opset 17 не проходит (конвертор падает на
+      # axes_input_to_attribute и torch оставляет свой opset) — это не ошибка экспорта:
+      # граф собирается, и контроль форм ниже проверяет его на ONNX Runtime.
+      opset_note = (
+        f"запрошен opset {args.opset}, в файле {exported_opset}: torch не понизил граф "
+        f"(в {torch.__version__} конвертор версии отказал), сервис поднимает граф через "
+        "ONNX Runtime — контроль форм выполнен на фактическом файле"
+      )
+      print(f"! {opset_note}")
+  except ImportError:
+    opset_note = "пакет onnx не установлен — opset в сайдекаре записан как запрошенный"
+    print(f"! {opset_note}")
 
   report: dict = {
     "name": args.name,
@@ -134,11 +182,16 @@ def main() -> int:
     "task": "classification",
     "weights": str(weights),
     "backbone": backbone,
+    "map_status": map_status,
+    # Реестр обязан видеть, что граф собран из smoke-чекпоинта: иначе проверка
+    # пути оставила бы в ai/exports/ модель, выглядит как артефакт обучения.
+    "smoke": bool(checkpoint.get("smoke")),
     "onnx": str(target.relative_to(EXPORTS_DIR.parent)),
     "onnx_sha256": sha256_file(target),
     "onnx_bytes": target.stat().st_size,
     "imgsz": imgsz,
-    "opset": args.opset,
+    "opset": exported_opset,
+    **({"opset_note": opset_note} if opset_note else {}),
     "classes": classes,
     "nms_in_graph": False,
     "sigmoid_in_graph": False,

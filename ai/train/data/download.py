@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import shutil
 import sys
 import urllib.request
 import zipfile
@@ -122,11 +123,12 @@ def download_severity(from_path: str | None = None) -> None:
       print(f"Распаковываю {src} → {SEVERITY_RAW_DIR}")
       safe_extract(src, SEVERITY_RAW_DIR)
     elif src.is_dir():
-      if src.resolve() == SEVERITY_RAW_DIR.resolve():
-        pass
-      else:
-        die(f"Каталог {src} не распаковываю: скопируй его содержимое в {SEVERITY_RAW_DIR} "
-            "или передай zip")
+      if src.resolve() != SEVERITY_RAW_DIR.resolve():
+        # Каталог экспорта копируется, а не требует ручного переноса: на боксе путь
+        # к скачанному zip/каталогу известен только человеку, и копирование дешевле
+        # объяснения. Копия остаётся в ext4 (ai/data), а не в /mnt/c.
+        print(f"Копирую {src} → {SEVERITY_RAW_DIR}")
+        shutil.copytree(src, SEVERITY_RAW_DIR, dirs_exist_ok=True)
     else:
       die(f"{src} не zip и не каталог")
 
@@ -169,7 +171,15 @@ def download_severity(from_path: str | None = None) -> None:
   version = project.version(project.versions[-1].id)
   print(f"Экспортирую {os.environ['ROBOFLOW_WORKSPACE']}/{os.environ['ROBOFLOW_PROJECT']} v{version.version} как YOLO")
   version.download("yolov5", model_format="yolov5", location=str(SEVERITY_RAW_DIR))
-  print(f"Дальше: python ai/train/data/crops_from_yolo.py")
+  # Тот же поиск подкаталога `<project>-<N>`, что и в ветке `--from`: подсказка
+  # обязана давать путь, который crops_from_yolo.py действительно прочитает.
+  root = SEVERITY_RAW_DIR
+  if not (root / "data.yaml").exists():
+    subdirs = [p for p in root.iterdir() if (p / "data.yaml").exists()]
+    if len(subdirs) == 1:
+      root = subdirs[0]
+  print(f"Severity-экспорт на месте: {root}")
+  print("Дальше: python ai/train/data/crops_from_yolo.py --src " + str(root))
 
 
 def main() -> None:

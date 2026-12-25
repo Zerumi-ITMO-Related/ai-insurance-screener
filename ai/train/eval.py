@@ -174,8 +174,15 @@ def evaluate_severity(weights: Path, data: Path, device: str, batch: int, worker
   except ImportError:
     die("Нужен torchvision: pip install -r ai/train/requirements.txt")
 
-  if not torch.cuda.is_available():
-    die("CUDA нет: оценка модели с весами выполняется на боксе с RTX 5070 Ti")
+  # CUDA здесь не спрашивают: accuracy по val/ — маленькая задача, и Mac обязан
+  # проверить весь путь R4 целиком (кропы → эпоха → метрики → веса → оценка →
+  # экспорт) до того, как пакет уйдёт на бокс. Тяжёлые прогоны — обучение YOLO и
+  # полный прогон severity — остаются на боксе по правилу AGENTS.md.
+  if torch.cuda.is_available():
+    device = torch.device(device)
+  else:
+    device = torch.device("cpu")
+    print("! CPU: проверка кодового пути eval, не продакшен-оценка (продакшен-прогон — на боксе)")
   if not weights.exists():
     die(f"Нет {weights}")
   checkpoint = torch.load(weights, map_location="cpu", weights_only=False)
@@ -214,6 +221,9 @@ def evaluate_severity(weights: Path, data: Path, device: str, batch: int, worker
     "task": "severity",
     "labels": "категории сложности 1/2/3 по приложению 3 Положения ЦБ РФ № 755-П",
     "map_status": checkpoint.get("map_status", "provisional (configs/severity.yaml)"),
+    # Чекпоинт smoke (одна эпоха) обязан быть виден в сводке: иначе accuracy
+    # одной эпохи читается как метрика полноценной модели.
+    "smoke": bool(checkpoint.get("smoke")),
     "weights": str(weights),
     "backbone": checkpoint["backbone"],
     "classes": classes,
@@ -244,6 +254,11 @@ def main() -> int:
   parser.add_argument("--batch", type=int, default=128)
   parser.add_argument("--workers", type=int, default=4)
   parser.add_argument("--device", default="0")
+  parser.add_argument(
+    "--metrics-out",
+    help="куда положить сводку (по умолчанию ai/runs/<task>-metrics.json). На Mac проверочный прогон"
+    " кладут в temp-каталог: синтетическая сводка в ai/runs неотличима от боевой.",
+  )
   args = parser.parse_args()
 
   weights = Path(args.weights or DEFAULT_WEIGHTS[args.task])
@@ -265,7 +280,7 @@ def main() -> int:
       }
       print(f"! {summary['status']}")
 
-  dump_json(RUNS_DIR / f"{args.task}-metrics.json", summary)
+  dump_json(Path(args.metrics_out or RUNS_DIR / f"{args.task}-metrics.json"), summary)
   return 0
 
 

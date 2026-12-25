@@ -192,6 +192,7 @@ class SeverityModel:
     self.error: str | None = None
     self.graph_path: str | None = None
     self.load_seconds: float | None = None
+    self.map_status: str | None = None
 
   @property
   def ready(self) -> bool:
@@ -211,6 +212,14 @@ class SeverityModel:
       self.problems.append(
         f"классы {classes} ≠ {list(SEVERITY_CLASSES)}: порядок столбцов выхода и есть категория"
       )
+    # Граф из smoke-чекпоинта — проверка кодового пути, а не модель: реестр не
+    # обязан поднимать сеть, которая не обучалась, иначе одна эпоха на синтетике
+    # выдала бы категорию сложности и калькулятор взял бы нормо-час по ней.
+    if manifest.get("smoke"):
+      self.problems.append("граф собран из smoke-чекпоинта (одна эпоха): это проверка пути, не модель")
+    if manifest.get("usable") is False:
+      self.problems.append("сайдекар помечен usable=false: экспорт не прошёл контроль форм")
+    self.map_status = manifest.get("map_status")
     onnx_path = PACKAGE_ROOT / _graph_path(manifest)
     if not onnx_path.exists():
       self.error = f"граф не найден: {onnx_path}"
@@ -313,6 +322,10 @@ class SeverityModel:
       "contract_problems": self.problems,
       "classes": self.classes,
       "imgsz": self.imgsz,
+      # Карта «класс датасета → категория сложности» provisional до человеческой
+      # сверки: статус категории обязан быть виден в аудите позиции, а не только
+      # в заметках.
+      "map_status": self.map_status,
       "min_confidence": SEVERITY_MIN_CONFIDENCE,
     }
 

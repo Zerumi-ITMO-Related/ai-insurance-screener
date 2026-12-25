@@ -1,8 +1,10 @@
 # Зависимости инференс-сервиса (`ai/service/`). Среда — Python 3.12.
 #
 # Здесь нет ни torch, ни ultralytics: граф отдаётся ONNX Runtime, а постобработка
-# (`ai/infer/postprocess.py`) написана на numpy и OpenCV. Именно это отделяет
-# AGPL-код Ultralytics от инференса (AGENTS.md «выход ветки B в сервис — ONNX»).
+# (`ai/infer/postprocess.py`) написана на numpy и OpenCV. Это техническое требование —
+# CPU/MPS на MacBook Air M1 и отделение кода обучения от рантайма (AGENTS.md «выход
+# ветки B в сервис — ONNX»), а не лицензионный изолятор: проект — академическая ОКР
+# в закрытом контуре (AGENTS.md «Данные и лицензии»).
 
 fastapi>=0.115
 uvicorn>=0.32

@@ -8,9 +8,17 @@
 поэтому прогон требует явного флага --confirm-provisional-map: метки тяжести
 существуют только вместе со справочником методики.
 
-Запуск:
-  python ai/train/train_severity.py --smoke --confirm-provisional-map
+Запуск (на боксе с RTX 5070 Ti):
+  python ai/train/train_severity.py --smoke --confirm-provisional-map   # 1 эпоха: пик VRAM и скорость
   python ai/train/train_severity.py --confirm-provisional-map
+
+Имя прогона (--name) задаёт ai/runs/<name>/, ai/runs/<name>-metrics.json и
+ai/weights/<name>.pt; smoke берёт <name>-smoke — иначе его эпоха легла бы в
+ai/weights/severity.pt, и eval посчитал бы метрики smoke-прогона метриками
+полной модели. Метрики полной модели: ai/runs/severity-metrics.json.
+
+--allow-cpu — проверка кодового пути на Mac (цепочка R4 на синтетике до того,
+как пакет уйдёт на бокс): training-прогон на M1 по-прежнему запрещён AGENTS.md.
 """
 
 from __future__ import annotations
@@ -26,6 +34,10 @@ from common import RUNS_DIR, SEVERITY_CLASSES, SEVERITY_DIR, WEIGHTS_DIR, die, d
 
 IMAGENET_MEAN = (0.485, 0.456, 0.406)
 IMAGENET_STD = (0.229, 0.224, 0.225)
+# Статус карты «класс датасета → категория» едет в чекпоинте, а не выводится из
+# догадок: eval и ONNX-экспорт обязаны говорить то же, что подтвердил прогон
+# флагом --confirm-provisional-map.
+MAP_STATUS = "provisional (configs/severity.yaml, подтверждено --confirm-provisional-map)"
 
 
 def build_transforms(imgsz: int):
@@ -41,6 +53,7 @@ def build_transforms(imgsz: int):
 
 
 def build_loaders(data: Path, imgsz: int, batch: int, workers: int):
+  import torch
   from torch.utils.data import DataLoader
   from torchvision import transforms
   from torchvision.datasets import ImageFolder
@@ -65,9 +78,11 @@ def build_loaders(data: Path, imgsz: int, batch: int, workers: int):
     ]
   )
   eval_tf = build_transforms(imgsz)
+  # pin_memory имеет смысл только под CUDA; на CPU DataLoader под ней предупреждает.
+  pin = torch.cuda.is_available()
   loaders = {
-    "train": DataLoader(ImageFolder(train_dir, train_tf), batch_size=batch, shuffle=True, num_workers=workers, pin_memory=True),
-    "val": DataLoader(ImageFolder(val_dir, eval_tf), batch_size=batch, shuffle=False, num_workers=workers, pin_memory=True),
+    "train": DataLoader(ImageFolder(train_dir, train_tf), batch_size=batch, shuffle=True, num_workers=workers, pin_memory=pin),
+    "val": DataLoader(ImageFolder(val_dir, eval_tf), batch_size=batch, shuffle=False, num_workers=workers, pin_memory=pin),
   }
   counts = Counter(str(label_path.parent.name) for label_path in train_dir.rglob("*.jpg"))
   return loaders, counts
@@ -111,6 +126,11 @@ def main() -> int:
   parser.add_argument("--lr", type=float, default=1e-3)
   parser.add_argument("--workers", type=int, default=4)
   parser.add_argument("--device", default="cuda")
+  parser.add_argument(
+    "--allow-cpu",
+    action="store_true",
+    help="проверить кодовый путь на CPU (Mac): это не training-прогон — обучение на M1 запрещено AGENTS.md",
+  )
   parser.add_argument("--seed", type=int, default=20261207)
   parser.add_argument("--name", default="severity")
   parser.add_argument("--smoke", action="store_true", help="1 эпоха: проверка памяти и скорости")
@@ -130,12 +150,21 @@ def main() -> int:
     die("Нужен torchvision: pip install -r ai/train/requirements.txt")
 
   torch.manual_seed(args.seed)
-  if not torch.cuda.is_available():
+  if torch.cuda.is_available():
+    device = torch.device(args.device)
+  elif args.allow_cpu:
+    # Нужен, чтобы цепочка R4 была прогнана целиком до бокса: бокс получает
+    # уже проверенный скрипт, а не первый запуск. Это проверка пути (кропы →
+    # эпоха → метрики → веса), а не обучение: на MacBook Air M1 обучение
+    # запрещено — троттлинг через десятки минут и swap вместо краха.
+    device = torch.device("cpu")
+    print("! CPU: проверка кодового пути, не обучение (обучение — на боксе с RTX 5070 Ti)")
+  else:
     die(
       f"CUDA нет: обучение только на боксе с RTX 5070 Ti (WSL2, torch cu128). "
-      "На MacBook Air M1 прогоны не выполняются — там разработка и локальный инференс."
+      "На MacBook Air M1 прогоны не выполняются — там разработка и локальный инференс. "
+      "Проверить кодовый путь без CUDA можно флагом --allow-cpu."
     )
-  device = torch.device(args.device)
   data = Path(args.data)
   loaders, counts = build_loaders(data, args.imgsz, args.batch, args.workers)
   classes = sorted(loaders["train"].dataset.classes)
@@ -154,8 +183,12 @@ def main() -> int:
   criterion = torch.nn.CrossEntropyLoss(weight=weights)
   trainable = [p for p in model.parameters() if p.requires_grad]
   optimizer = torch.optim.Adam(trainable, lr=args.lr)
-  scaler = torch.amp.GradScaler("cuda", enabled=device.type == "cuda")
+  scaler = torch.amp.GradScaler(device.type, enabled=device.type == "cuda")
 
+  if args.smoke:
+    # Smoke пишется под своим именем: с общим его эпоха легла бы в
+    # ai/weights/severity.pt, и eval посчитал бы метрики smoke метриками полной модели.
+    args.name = f"{args.name}-smoke"
   epochs = 1 if args.smoke else args.epochs
   best_accuracy = 0.0
   history: list[dict] = []
@@ -198,7 +231,16 @@ def main() -> int:
       best_accuracy = accuracy
       ensure_dir(WEIGHTS_DIR)
       torch.save(
-        {"state_dict": model.state_dict(), "classes": classes, "backbone": args.model, "imgsz": args.imgsz, "mean": IMAGENET_MEAN, "std": IMAGENET_STD},
+        {
+          "state_dict": model.state_dict(),
+          "classes": classes,
+          "backbone": args.model,
+          "imgsz": args.imgsz,
+          "mean": IMAGENET_MEAN,
+          "std": IMAGENET_STD,
+          "map_status": MAP_STATUS,
+          "smoke": args.smoke,
+        },
         WEIGHTS_DIR / f"{args.name}.pt",
       )
     history.append(
@@ -211,7 +253,7 @@ def main() -> int:
   metrics = {
     "task": "severity",
     "labels": "категории сложности 1/2/3 по приложению 3 Положения ЦБ РФ № 755-П",
-    "map_status": "provisional (configs/severity.yaml)",
+    "map_status": MAP_STATUS,
     "model": args.model,
     "frozen_parameters": frozen,
     "trainable_parameters": sum(p.numel() for p in trainable),

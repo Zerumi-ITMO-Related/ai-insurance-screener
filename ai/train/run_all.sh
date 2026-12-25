@@ -11,20 +11,28 @@
 # он вызывает этот файл, и с ним весь алгоритм действительно в одно действие.
 #
 # Флаги:
-#   --stages r0,data,r1,r2,r5,r6  какие этапы выполнить (по умолчанию все)
-#   --imgsz N                  переопределить imgsz для полного прогона
-#   --epochs N                 переопределить число эпох
+#   --stages r0,data,r1,r2,r4,r5,r6  какие этапы выполнить (по умолчанию r0,data,r1,r2,r5:
+#                              r4 — по решению человека, r6 — отдельный прогон measure)
+#   --imgsz N                  переопределить imgsz для полного прогона damage-seg
+#   --epochs N                 переопределить число эпох (damage-seg и severity)
+#   --severity-from <путь>     zip или каталог severity-экспорта Roboflow, скачанный
+#                              руками: R4 идёт без ROBOFLOW_* переменных окружения
 #   --fresh                    удалить выходы прежнего прогона в ai/runs, кроме logs/
 #                              и env.json; ai/weights и ai/exports не трогает никогда
 #   --pack                     в конце собрать артефакты в tar для возврата на Mac;
-#                              без этапа обучения r2 архив собирается без весов и ONNX
+#                              без этапа обучения (r2 или r4) архив собирается без
+#                              весов и ONNX
+#
+# r4 (severity) не в списке по умолчанию намеренно: его метки — категории сложности приложения 3
+# Положения 755-П, а карта «класс датасета → категория» provisional (configs/severity.yaml),
+# поэтому этап запускает человек — тем самым он подтверждает карту, и этап вызывает
+# train_severity.py с --confirm-provisional-map. Экспорт 19 классов обязан лежать в
+# ai/data/severity-raw (скачан с Roboflow руками: Export → YOLOv5); если он лежит по
+# другому пути — --severity-from <zip или каталог>. Запуск: bash ai/train/run_all.sh --stages r0,r4 --pack
 #
 # Вне рутины здесь: carparts-seg (part-детектор уже обучен и выгружен — train_parts.py
 # остаётся на случай переналадки; его сайдкар parts-onnx.json без секции contract,
-# поэтому перед использованием в сервисе экспорт надо повторить с --name parts) и
-# severity R4 (метки — категории сложности
-# приложения 3 Положения 755-П, справочника методики ещё нет: train_severity.py,
-# запуск только с --confirm-provisional-map и только по решению человека).
+# поэтому перед использованием в сервисе экспорт надо повторить с --name parts).
 #
 # Всё, что создаётся (ai/data, ai/runs, ai/weights, ai/exports), в .gitignore —
 # прогон не оставляет следов в коммите.
@@ -49,15 +57,17 @@ PACK=0
 FRESH=0
 IMGSZ=""
 EPOCHS=""
+SEVERITY_FROM=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --stages) STAGES="$2"; shift 2 ;;
     --imgsz) IMGSZ="$2"; shift 2 ;;
     --epochs) EPOCHS="$2"; shift 2 ;;
+    --severity-from) SEVERITY_FROM="$2"; shift 2 ;;
     --fresh) FRESH=1; shift ;;
     --pack) PACK=1; shift ;;
-    -h|--help) sed -n '2,29p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,38p' "$TRAIN/run_all.sh"; exit 0 ;;
     *) echo "неизвестный флаг: $1 (сюда только флаги из --help)"; exit 2 ;;
   esac
 done
@@ -133,6 +143,36 @@ stage_r2() {
   python "$TRAIN/train_damage.py" ${train_args[@]+"${train_args[@]}"}
 }
 
+severity_args=()
+[[ -n "$EPOCHS" ]] && severity_args+=(--epochs "$EPOCHS")
+
+stage_r4() {
+  say "R4 — severity: категория сложности 1/2/3 по кропу повреждения"
+  # Этап идёт только по решению человека: он запускает run_all.sh сам, и вызов
+  # train_severity.py с --confirm-provisional-map ниже — это и есть то решение
+  # (карта «класс датасета → категория» provisional, configs/severity.yaml).
+  if [[ -n "$SEVERITY_FROM" ]]; then
+    python "$TRAIN/data/download.py" --dataset severity --from "$SEVERITY_FROM"
+  elif [[ -f "ai/data/severity-raw/data.yaml" ]] || compgen -G "ai/data/severity-raw/*/data.yaml" > /dev/null; then
+    # Экспорт уже лежит локально (его скачали с Roboflow руками): скачивание через
+    # API не требуется, и без этой ветки этап падал бы на отсутствующем ключе.
+    echo "ai/data/severity-raw уже на месте — скачивание пропущено"
+  else
+    python "$TRAIN/data/download.py" --dataset severity
+  fi
+  python "$TRAIN/data/crops_from_yolo.py"
+  # Smoke сначала: head трёхклассового классификатора — это пик VRAM и скорость,
+  # а set -e не пустит полный прогон, если кропы или CUDA не отработали.
+  python "$TRAIN/train_severity.py" --smoke --confirm-provisional-map
+  python "$TRAIN/train_severity.py" --confirm-provisional-map ${severity_args[@]+"${severity_args[@]}"}
+  python "$TRAIN/eval.py" --task severity
+  # Экспорт отдельный от export_onnx.py: здесь torchvision-классификатор, а не
+  # Ultralytics-детектор, и контракт сервиса проверяется по форме классификатора.
+  python "$TRAIN/export_severity_onnx.py"
+  python "$TRAIN/manifest.py"
+  echo "Вернуть на Mac: bash ai/train/collect_artifacts.sh --pack"
+}
+
 stage_r5() {
   say "R5 — метрики по каждому классу, confusion matrix, ONNX, MODEL_CARD"
   weights="$RUNS/damage-seg/weights/best.pt"
@@ -161,7 +201,7 @@ stage_r6() {
   python "$TRAIN/measure_pred_masks.py" --onnx "$onnx" --data ai/data/cardd-seg --split test
 }
 
-stages=(r0 data r1 r2 r5 r6)
+stages=(r0 data r1 r2 r4 r5 r6)
 for stage in "${stages[@]}"; do
   if wants "$stage"; then
     "stage_$stage"
@@ -173,8 +213,10 @@ done
 say "Готово — артефакты"
 for artifact in "$RUNS"/env.json "$RUNS"/damage-seg-smoke/train_summary.json "$RUNS"/damage-seg/train_summary.json \
   "$RUNS"/damage-seg-metrics.json "$RUNS"/damage-seg-pred-masks.json "$RUNS"/MODEL_CARD.md \
+  "$RUNS"/severity-metrics.json ai/data/severity/report.json \
   ai/exports/damage-seg.onnx ai/exports/damage-seg-onnx.json \
-  ai/weights/damage-seg.pt "$RUNS/damage-seg/weights/best.pt"; do
+  ai/exports/severity.onnx ai/exports/severity-onnx.json \
+  ai/weights/damage-seg.pt ai/weights/severity.pt "$RUNS/damage-seg/weights/best.pt"; do
   if [[ -e "$artifact" ]]; then
     printf '  %s\n' "$artifact"
   fi
@@ -184,12 +226,12 @@ echo "Полный лог: $LOG"
 echo "Ни датасеты, ни веса, ни прогоны в git не попадают — коммитить здесь нечего."
 
 if [[ "$PACK" == "1" ]]; then
-  if wants r2; then
+  if wants r2 || wants r4; then
     bash "$TRAIN/collect_artifacts.sh" --pack
   else
     bash "$TRAIN/collect_artifacts.sh" --pack --no-weights
   fi
-elif wants r2; then
+elif wants r2 || wants r4; then
   echo "Вернуть результат на Mac: bash ai/train/collect_artifacts.sh --pack"
 else
   # Обучения в этом прогоне не было (мерки r5/r6): весов и ONNX на Mac уже есть,

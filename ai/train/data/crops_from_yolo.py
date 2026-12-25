@@ -4,7 +4,8 @@
 приложению 3 Положения 755-П). Класс из `no_severity_label` пропускается с
 счётчиком: вид повреждения (приложение 2) метку тяжести не даёт, додумывать её
 нельзя. Класс вне карты и вне этого списка — остановка со списком.
-На выходе `ai/data/severity/{train,val,test}/cat{N}/*.jpg`.
+На выходе `<--out>/{train,val,test}/cat{N}/*.jpg` (по умолчанию `ai/data/severity`)
+и `<--out>/report.json` — сводка, по которой видно, что датасет на боксе был.
 """
 
 from __future__ import annotations
@@ -62,6 +63,11 @@ def locate_split(src: Path, split: str) -> tuple[Path, Path] | None:
 def main() -> None:
   parser = argparse.ArgumentParser(description="YOLO-экспорт severity → ImageFolder")
   parser.add_argument("--src", default=str(SEVERITY_RAW_DIR), help="каталог экспорта Roboflow/Ultralytics")
+  parser.add_argument(
+    "--out",
+    default=str(SEVERITY_DIR),
+    help="корень ImageFolder (по умолчанию ai/data/severity; на боксе датасеты держат в ext4, а не в репозитории)",
+  )
   parser.add_argument("--pad", type=float, default=0.10, help="запас вокруг бокса в долях от размера бокса")
   parser.add_argument("--min-side", type=int, default=24, help="отбросить кроп с меньшей стороной меньше N px")
   args = parser.parse_args()
@@ -72,9 +78,21 @@ def main() -> None:
     die("Нужен pillow: pip install pillow")
 
   src = Path(args.src)
+  out_root = Path(args.out)
   data_yaml = src / "data.yaml"
   if not data_yaml.exists():
-    die(f"Нет {data_yaml} — сначала python ai/train/data/download.py --dataset severity")
+    # Roboflow кладёт экспорт в подкаталог вида `<project>-<N>/`. download.py находит
+    # его сам и печатает `--src <подкаталог>`, но цепочка обязана работать и с
+    # путём верхнего уровня: без этого прогон рвётся сразу после скачивания zip.
+    subdirs = [p for p in src.iterdir() if (p / "data.yaml").exists()] if src.is_dir() else []
+    if len(subdirs) == 1:
+      src = subdirs[0]
+      data_yaml = src / "data.yaml"
+    else:
+      die(
+        f"Нет {data_yaml} — сначала python ai/train/data/download.py --dataset severity"
+        + (f" (подкаталогов с data.yaml нашло {len(subdirs)}: передай один как --src)" if subdirs else "")
+      )
 
   config = load_yaml(CONFIGS_DIR / "severity.yaml")
   exact = {str(key).strip().lower(): str(value) for key, value in (config.get("exact_map") or {}).items()}
@@ -131,7 +149,7 @@ def main() -> None:
         if right - left < args.min_side or bottom - top < args.min_side:
           skipped["мелкий кроп"] += 1
           continue
-        out = SEVERITY_DIR / split / category / f"{label_path.stem}_{idx}.jpg"
+        out = out_root / split / category / f"{label_path.stem}_{idx}.jpg"
         ensure_dir(out.parent)
         pixels.crop((left, top, right, bottom)).save(out, quality=92)
         counts[f"{split}/{category}"] += 1
@@ -159,6 +177,7 @@ def main() -> None:
 
   report = {
     "source": str(src),
+    "out": str(out_root),
     "splits_found": found_splits,
     "labels": "категории сложности 1/2/3 по приложению 3 Положения ЦБ РФ № 755-П",
     "map_status": "provisional — карта из docs/ai-damage-research-notes.md §5, окончательная со справочником методики",
@@ -169,7 +188,7 @@ def main() -> None:
     "pad": args.pad,
     "min_side": args.min_side,
   }
-  dump_json(SEVERITY_DIR / "report.json", report)
+  dump_json(out_root / "report.json", report)
   print(f"Кропов: {dict(counts)}")
   if unlabeled:
     print(
