@@ -138,9 +138,27 @@ export type AIAssessment = {
   // Позиции, где ремонт по таблице нормо-часов не применим (площадь > 0,30 кв. м):
   // путь «замена», решение за экспертом. null — расчёт не выполнялся.
   partsToReplace?: string[];
+  // Позиции расчёта по детали: нормо-часы и строка справочника, из которой они взяты.
+  // null — расчёт не выполнялся; пустой массив — расчёт выполнен и позиций нет.
+  positions?: AssessmentPosition[] | null;
   // Дисклеймеры и пробелы, которые сервис вернул вместе с оценкой.
   notes?: string[];
   model?: string;
+};
+
+// Одна позиция расчёта (этап [7]): измерение, исход и цитата строки справочника.
+// Отсутствие числа — null с явной причиной, а не среднее по классу.
+export type AssessmentPosition = {
+  part: string | null;
+  damageTerm: string | null;
+  damageClass: string | null;
+  complexityCategory: number | null;
+  areaSqm: number | null;
+  outcome: 'repair' | 'replacement' | 'not_calculated';
+  normHours?: number | null;
+  roundedUpFromArea?: number | null;
+  sourceRef?: string | null;
+  reason?: string | null;
 };
 
 export type ScreeningReport = {

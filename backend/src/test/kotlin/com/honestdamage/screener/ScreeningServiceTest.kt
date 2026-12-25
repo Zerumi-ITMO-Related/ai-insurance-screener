@@ -256,6 +256,60 @@ class ScreeningServiceTest {
     }
 
     @Test
+    fun позицииРасчётаОтдаютНормочасИСтрокуСправочника(): Unit = runBlocking {
+        val result = AiAnalysisResult.Complete(assessment = assessment(), findings = emptyList(), positions = listOf(position()))
+        val (service, _) = service(FixedAi(result), FakeMethodology(snapshot()))
+
+        val report = service.analyze(input())
+
+        val positions = assertNotNull(assertNotNull(report.aiAssessment).positions)
+        // Одна позиция — одна запись: нормо-час без строки таблицы читатель не сверит,
+        // поэтому `source_ref` обязана дойти до отчёта вместе с числом.
+        val recorded = positions.single()
+        assertEquals("заднее крыло", recorded.part)
+        assertEquals("Вмятина", recorded.damageTerm)
+        assertEquals("dent", recorded.damageClass)
+        assertEquals(1, recorded.complexityCategory)
+        assertEquals(0.05, recorded.areaSqm)
+        assertEquals("repair", recorded.outcome)
+        assertEquals(2.40, recorded.normHours)
+        assertEquals("приложение 3, строка 5", recorded.sourceRef)
+        assertNull(recorded.roundedUpFromArea)
+        assertNull(recorded.reason)
+    }
+
+    @Test
+    fun путьЗаменаВПозицииБезНормочаса(): Unit = runBlocking {
+        val result = AiAnalysisResult.Complete(
+            assessment = assessment(),
+            findings = emptyList(),
+            positions = listOf(position(areaSqm = BigDecimal("0.40"))),
+        )
+        val (service, _) = service(FixedAi(result), FakeMethodology(snapshot()))
+
+        val report = service.analyze(input())
+
+        val recorded = assertNotNull(assertNotNull(report.aiAssessment).positions).single()
+        assertEquals("replacement", recorded.outcome)
+        // Нормо-часов для площади больше предела в методике нет: ни числа, ни ссылки на строку.
+        assertNull(recorded.normHours)
+        assertNull(recorded.sourceRef)
+        assertTrue((recorded.reason ?: "").isNotBlank())
+        assertEquals(0.40, recorded.areaSqm)
+    }
+
+    @Test
+    fun расчётНеВыполненПозицийВОтчётеНет(): Unit = runBlocking {
+        val result = AiAnalysisResult.Complete(assessment = assessment(), findings = emptyList(), positions = listOf(position()))
+        val (service, _) = service(FixedAi(result), FakeMethodology(snapshot = null))
+
+        val report = service.analyze(input())
+
+        // `null` — «расчёт не выполнялся», пустой список — «расчёт выполнен и позиций нет».
+        assertNull(assertNotNull(report.aiAssessment).positions)
+    }
+
+    @Test
     fun площадьИзмеренаПричинаНазываетSeverityАНеПлощадь(): Unit = runBlocking {
         // Калибровка пиксель → м² получена, категории сложности нет. Отчёт не вправе
         // утверждать, что площадь не измерена: ложная блокировка отправляет читателя

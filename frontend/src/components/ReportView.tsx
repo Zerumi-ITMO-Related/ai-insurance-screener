@@ -1,10 +1,13 @@
 import { useMemo } from 'react';
 import { AlertCircle, ArrowLeft, CheckCircle2, Download, FileDown, FileWarning, Info, Printer, RotateCcw } from 'lucide-react';
-import type { AIDamageFinding, CaseDetails, ScreeningReport, SurveyAnswer } from '../types';
+import type { AIDamageFinding, AssessmentPosition, CaseDetails, ScreeningReport, SurveyAnswer } from '../types';
 
 type Props = { report: ScreeningReport; answers: SurveyAnswer[]; details: CaseDetails; onBack: () => void; onRestart: () => void };
 
 const currency = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 });
+// Нормо-часы и площадь — из справочника с двумя знаками и из калибровки с четырьмя:
+// формат не округляет число методики и не печатает лишние нули.
+const decimals = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 4 });
 const money = (value: number | null) => value === null ? '—' : `${currency.format(value)} ₽`;
 const statusCopy = {
   review: { label: 'Суммы различаются', icon: AlertCircle, tone: 'warning' },
@@ -25,6 +28,16 @@ function damageStatusLabel(status: AIDamageFinding['status']) {
     not_detected: 'не обнаружено',
   };
   return labels[status];
+}
+
+// Исход позиции расчёта: число нормо-часа и путь выбирает калькулятор, а не модель.
+function positionOutcomeLabel(outcome: AssessmentPosition['outcome']) {
+  const labels = {
+    repair: 'ремонт по таблице нормо-часов',
+    replacement: 'путь «замена», решение за экспертом',
+    not_calculated: 'не посчитана',
+  };
+  return labels[outcome];
 }
 
 function downloadJson(filename: string, value: unknown) {
@@ -58,6 +71,9 @@ export function ReportView({ report, answers, details, onBack, onRestart }: Prop
   const wearPercent = aiAssessment?.wearPercent;
   const hasWearPercent = typeof wearPercent === 'number' && Number.isFinite(wearPercent) && wearPercent >= 0 && wearPercent <= 100;
   const partsToReplace = aiAssessment?.partsToReplace ?? [];
+  // `null` — расчёт по методике не выполнялся; пустой массив — выполнен и позиций нет.
+  const positions = aiAssessment?.positions ?? null;
+  const hasPositions = positions !== null;
   const notes = aiAssessment?.notes ?? [];
   const caseSlug = report.caseNumber.toLowerCase();
 
@@ -87,6 +103,21 @@ export function ReportView({ report, answers, details, onBack, onRestart }: Prop
       wearPercent: hasWearPercent ? wearPercent ?? null : null,
       partsToReplace: partsToReplace.length > 0 ? partsToReplace : null,
       model: aiAssessment?.model ?? null,
+      createdAt: report.createdAt,
+    });
+  }
+
+  function downloadMethodologyCalculation() {
+    if (!hasPositions) return;
+    downloadJson(`case-${caseSlug}-methodology.json`, {
+      caseNumber: report.caseNumber,
+      model: aiAssessment?.model ?? null,
+      wearPercent: hasWearPercent ? wearPercent ?? null : null,
+      positions,
+      partsToReplace: partsToReplace.length > 0 ? partsToReplace : null,
+      // Редакция методики в отчёте живёт в пояснении: без неё выгруженный расчёт
+      // нельзя привязать к сроку действия справочника.
+      explanation: report.explanation,
       createdAt: report.createdAt,
     });
   }
@@ -189,6 +220,31 @@ export function ReportView({ report, answers, details, onBack, onRestart }: Prop
             <button className="button button-secondary" onClick={downloadRepairEstimate} disabled={!hasRepairEstimate} title={hasRepairEstimate ? 'Скачать диапазон оценки ремонта' : 'Появится после подключения модели расчёта'}><FileDown size={16} /> Выгрузить оценку ремонта</button>
           </div>
         </div>
+        {hasPositions && (
+          <div className="ai-positions">
+            <span className="ai-result-label">Позиции расчёта по единой методике</span>
+            {positions!.length === 0 ? (
+              <p className="ai-methodology-line">Расчёт по справочнику выполнен, позиций по детали нет.</p>
+            ) : (
+              <ul className="ai-damage-list">
+                {positions!.map((position, index) => (
+                  <li key={`${position.part ?? 'unresolved'}-${index}`}>
+                    <strong>{position.part ?? 'деталь не определена'}</strong>
+                    <span>{positionOutcomeLabel(position.outcome)}</span>
+                    {position.damageTerm && <span>{position.damageTerm}{position.complexityCategory ? ` · категория ${position.complexityCategory}` : ''}</span>}
+                    {position.normHours != null && <span>{decimals.format(position.normHours)} нормо-ч</span>}
+                    <span>{position.areaSqm != null ? `${decimals.format(position.areaSqm)} кв. м` : 'площадь в м² не откалибрована'}</span>
+                    {position.sourceRef && <small>{position.sourceRef}</small>}
+                    {position.roundedUpFromArea != null && <small>площадь {decimals.format(position.roundedUpFromArea)} округлена вверх до узла таблицы</small>}
+                    {position.reason && <small>{position.reason}</small>}
+                  </li>
+                ))}
+              </ul>
+            )}
+            <p className="ai-methodology-line">Нормо-час — это не деньги: справочник средней стоимости ЗЧ, материалов и нормо-часа (гл. 6, ведёт РСА) в проекте отсутствует.</p>
+            <button className="button button-secondary" onClick={downloadMethodologyCalculation}><FileDown size={16} /> Выгрузить расчёт методики</button>
+          </div>
+        )}
         {notes.length > 0 && (
           <ul className="ai-notes">
             {notes.map((note, index) => <li key={index}>{note}</li>)}

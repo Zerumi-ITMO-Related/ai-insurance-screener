@@ -11,6 +11,7 @@ import com.honestdamage.screener.methodology.MethodologyRepository
 import com.honestdamage.screener.methodology.MethodologySnapshot
 import com.honestdamage.screener.methodology.ReferenceGapRow
 import com.honestdamage.screener.model.AIAssessment
+import com.honestdamage.screener.model.AssessmentPosition
 import com.honestdamage.screener.model.FindingSeverity
 import com.honestdamage.screener.model.InsuranceType
 import com.honestdamage.screener.model.ScreeningFinding
@@ -164,9 +165,42 @@ class ScreeningService(
         copy(
             wearPercent = calculation.wear.percent?.toDouble(),
             partsToReplace = calculation.replaceParts(),
+            positions = calculation.positionReports(),
             notes = (notes ?: emptyList()) + calculation.notes +
                 listOfNotNull(snapshotError?.let { "Справочник методики не прочитан: ошибка БД — $it" }),
         )
+
+    /**
+     * Позиции расчёта в отчёте: без них нормо-час доходит до читателя, а строка
+     * приложения 3, из которой он взят, — нет, и эксперту не сверить число с таблицей.
+     * Причина отказа считается текстом самого исхода, поэтому в отчёте не может остаться
+     * причина, которую калькулятор не выдавал.
+     */
+    private fun CalculationResult.positionReports(): List<AssessmentPosition>? =
+        if (editionLabel == null) {
+            null
+        } else {
+            positions.map { position ->
+                val repair = position.outcome as? PositionOutcome.Repair
+                AssessmentPosition(
+                    part = position.part,
+                    damageTerm = position.damageTerm,
+                    damageClass = position.damageClass,
+                    complexityCategory = position.complexityCategory,
+                    areaSqm = position.areaSqm?.toDouble(),
+                    outcome = when (position.outcome) {
+                        is PositionOutcome.Repair -> "repair"
+                        is PositionOutcome.Replacement -> "replacement"
+                        is PositionOutcome.NotCalculated -> "not_calculated"
+                    },
+                    normHours = repair?.normHours?.toDouble(),
+                    roundedUpFromArea = repair?.roundedUpFromArea?.toDouble(),
+                    sourceRef = repair?.sourceRef,
+                    reason = (position.outcome as? PositionOutcome.Replacement)?.reason
+                        ?: (position.outcome as? PositionOutcome.NotCalculated)?.reason,
+                )
+            }
+        }
 
     /**
      * Находимки калькулятора. Причина «деталь не определена» уже описана finding'ом CV
