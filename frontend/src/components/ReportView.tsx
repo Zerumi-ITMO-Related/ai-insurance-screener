@@ -235,7 +235,7 @@ export function ReportView({ report, answers, details, onBack, onRestart }: Prop
                     {position.normHours != null && <span>{decimals.format(position.normHours)} нормо-ч</span>}
                     <span>{position.areaSqm != null ? `${decimals.format(position.areaSqm)} кв. м` : 'площадь в м² не откалибрована'}</span>
                     {position.sourceRef && <small>{position.sourceRef}</small>}
-                    {position.roundedUpFromArea != null && <small>площадь {decimals.format(position.roundedUpFromArea)} округлена вверх до узла таблицы</small>}
+                    {position.normHours != null && position.roundedUpFromArea != null && <small>площадь {decimals.format(position.roundedUpFromArea)} округлена вверх до узла таблицы</small>}
                     {position.reason && <small>{position.reason}</small>}
                   </li>
                 ))}
